@@ -41,7 +41,7 @@ export default function App() {
           <button className="button" onClick={() => setPartsOpen(true)}>Специфікація</button>
         </div>
       </header>
-      {error && <div className="error-banner" role="alert">{error}<button onClick={() => setError(null)}>×</button></div>}
+      <div className="status-row">{error && <div className="error-banner" role="alert">{error}<button onClick={() => setError(null)}>×</button></div>}</div>
       <main className="workspace"><LibraryPanel /><EditorCanvas /><PropertiesPanel /></main>
       <PartsListDialog open={partsOpen} onClose={() => setPartsOpen(false)} />
     </div>

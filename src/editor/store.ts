@@ -8,6 +8,7 @@ interface EditorState {
   project: FurnitureProject
   selectedPartId: string | null
   error: string | null
+  documentRevision: number
   loadCabinet: (params?: CabinetParams) => void
   newProject: () => void
   addBoard: () => void
@@ -24,12 +25,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   project: createEmptyProject(),
   selectedPartId: null,
   error: null,
-  loadCabinet: (params = { width: 800, height: 900, depth: 420, panelThickness: 18, shelfCount: 1 }) => set({
+  documentRevision: 0,
+  loadCabinet: (params = { width: 800, height: 900, depth: 420, panelThickness: 18, shelfCount: 1 }) => set((state) => ({
     project: createCabinetTemplate(params),
     selectedPartId: 'cabinet-shelf-1',
     error: null,
-  }),
-  newProject: () => set({ project: createEmptyProject(), selectedPartId: null, error: null }),
+    documentRevision: state.documentRevision + 1,
+  })),
+  newProject: () => set((state) => ({ project: createEmptyProject(), selectedPartId: null, error: null, documentRevision: state.documentRevision + 1 })),
   addBoard: () => {
     const part = createBoard()
     set((state) => ({ project: addPart(state.project, part), selectedPartId: part.id, error: null }))
@@ -80,6 +83,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (!material) return set({ error: 'Матеріал не знайдено' })
     set({ project: updatePart(state.project, state.selectedPartId, { material: { ...material } }), error: null })
   },
-  replaceProject: (project) => set({ project, selectedPartId: null, error: null }),
+  replaceProject: (project) => set((state) => ({ project, selectedPartId: null, error: null, documentRevision: state.documentRevision + 1 })),
   setError: (error) => set({ error }),
 }))
