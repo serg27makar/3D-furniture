@@ -3,4 +3,7 @@ dist/
 playwright-report/
 test-results/
 .superpowers/
+*.tsbuildinfo
+vite.config.js
+vite.config.d.ts
 

@@ -1,0 +1,49 @@
+import { useRef, useState } from 'react'
+import { EditorCanvas } from './scene/EditorCanvas'
+import { LibraryPanel } from './editor/components/LibraryPanel'
+import { PropertiesPanel } from './editor/components/PropertiesPanel'
+import { PartsListDialog } from './editor/components/PartsListDialog'
+import { useEditorStore } from './editor/store'
+import { parseProject, serializeProject } from './persistence/projectFile'
+
+export default function App() {
+  const project = useEditorStore((state) => state.project)
+  const replaceProject = useEditorStore((state) => state.replaceProject)
+  const error = useEditorStore((state) => state.error)
+  const setError = useEditorStore((state) => state.setError)
+  const newProject = useEditorStore((state) => state.newProject)
+  const [partsOpen, setPartsOpen] = useState(false)
+  const fileInput = useRef<HTMLInputElement>(null)
+
+  const save = () => {
+    const blob = new Blob([serializeProject(project)], { type: 'application/json' })
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(blob)
+    link.download = `${project.name || 'furniture-project'}.json`
+    link.click()
+    URL.revokeObjectURL(link.href)
+  }
+  const openFile = async (file?: File) => {
+    if (!file) return
+    const result = parseProject(await file.text())
+    if (result.ok) replaceProject(result.project)
+    else setError(result.message)
+  }
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="brand"><span className="logo">F</span><div><strong>Furniture Studio</strong><small>{project.name}</small></div></div>
+        <div className="top-actions">
+          <input ref={fileInput} className="sr-only" type="file" accept="application/json" onChange={(event) => void openFile(event.target.files?.[0])} />
+          <button className="button ghost" onClick={newProject}>Новий проєкт</button>
+          <button className="button ghost" onClick={() => fileInput.current?.click()}>Відкрити</button>
+          <button className="button ghost" onClick={save}>Зберегти</button>
+          <button className="button" onClick={() => setPartsOpen(true)}>Специфікація</button>
+        </div>
+      </header>
+      {error && <div className="error-banner" role="alert">{error}<button onClick={() => setError(null)}>×</button></div>}
+      <main className="workspace"><LibraryPanel /><EditorCanvas /><PropertiesPanel /></main>
+      <PartsListDialog open={partsOpen} onClose={() => setPartsOpen(false)} />
+    </div>
+  )
+}
