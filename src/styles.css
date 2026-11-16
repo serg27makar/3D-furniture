@@ -9,7 +9,8 @@ html,body,#root{height:100%}.app-shell{height:100dvh;min-height:0;grid-template-
 .object-tree-node,.object-tree-toggle{border:1px solid transparent;border-radius:6px;background:transparent;color:#e9edf2;cursor:pointer}
 .object-tree-node{width:100%;padding:5px 8px;text-align:left;overflow-wrap:anywhere}
 .object-tree-parts .object-tree-node{color:#b9c2cd;font-size:13px}
-.object-tree-toggle{padding:0;color:#aeb6c0}
+.object-tree-toggle{position:relative;padding:0;color:#aeb6c0}
+.object-tree-selection-marker{position:absolute;top:4px;right:3px;width:6px;height:6px;border-radius:50%;background:#efa64b}
 .object-tree-node:hover,.object-tree-toggle:hover{background:#292f37}
 .object-tree .object-tree-node[aria-pressed="true"]{border-color:#8c6539;background:#3a3025;color:#ffd9a7}
 .scene-selection{position:absolute;top:16px;left:16px;display:flex;gap:3px;padding:3px;border:1px solid #3d4551;border-radius:8px;background:#15191e}

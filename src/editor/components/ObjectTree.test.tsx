@@ -69,4 +69,42 @@ describe('project object tree', () => {
     expect(useEditorStore.getState().selection).toEqual({ type: 'part', partId: board.id })
     expect(boardButton).toHaveAttribute('aria-pressed', 'true')
   })
+
+  it('reopens a collapsed branch when the viewport reselects the same part', async () => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet')
+    const [unit] = useEditorStore.getState().project.units
+    const shelf = unit.parts.find((part) => part.role === 'shelf-1')!
+    const user = userEvent.setup()
+    render(<LibraryPanel />)
+    const disclosure = screen.getByRole('button', { name: 'Деталі: Тумбочка' })
+
+    act(() => store.selectPart(shelf.id, unit.id))
+    await user.click(disclosure)
+    act(() => store.moveUnit(unit.id, { x: 50, y: 0, z: -100 }))
+    expect(disclosure).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('button', { name: shelf.name })).not.toBeInTheDocument()
+    expect(useEditorStore.getState().selection).toEqual({ type: 'part', partId: shelf.id, unitId: unit.id })
+
+    act(() => store.selectPart(shelf.id, unit.id))
+    expect(disclosure).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: shelf.name })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('indicates the selected descendant on a collapsed disclosure', async () => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet')
+    const user = userEvent.setup()
+    render(<LibraryPanel />)
+    const disclosure = screen.getByRole('button', { name: 'Деталі: Тумбочка' })
+
+    await user.click(screen.getByRole('button', { name: 'Полиця 1' }))
+    await user.click(disclosure)
+    expect(disclosure).toHaveAccessibleDescription('Вибрано деталь')
+    expect(screen.getByRole('button', { name: 'Тумбочка' })).toHaveAttribute('aria-pressed', 'false')
+
+    act(() => store.selectPart(null))
+    expect(disclosure).not.toHaveAccessibleDescription()
+    expect(disclosure).toHaveAttribute('aria-expanded', 'false')
+  })
 })

@@ -22,26 +22,29 @@ function UnitRow({ unit, selection }: { unit: FurnitureUnit; selection: Selectio
   const selectUnit = useEditorStore((state) => state.selectUnit)
   const selectPart = useEditorStore((state) => state.selectPart)
   const partsId = useId()
-  const selectedPartId = selection?.type === 'part' && selection.unitId === unit.id ? selection.partId : null
+  const selectedPart = selection?.type === 'part' && selection.unitId === unit.id ? selection : null
   const [expanded, setExpanded] = useState(true)
-  const [previousPartId, setPreviousPartId] = useState(selectedPartId)
-  if (selectedPartId !== previousPartId) {
-    setPreviousPartId(selectedPartId)
-    if (selectedPartId !== null) setExpanded(true)
+  const [previousPart, setPreviousPart] = useState(selectedPart)
+  if (selectedPart !== previousPart) {
+    setPreviousPart(selectedPart)
+    if (selectedPart !== null) setExpanded(true)
   }
+  const hasHiddenSelection = !expanded && selectedPart !== null
 
   return (
     <li>
       <div className="object-tree-unit">
         <button type="button" className="object-tree-toggle" aria-label={`Деталі: ${unit.name}`}
+          aria-description={hasHiddenSelection ? 'Вибрано деталь' : undefined}
           aria-expanded={expanded} aria-controls={partsId} onClick={() => setExpanded(!expanded)}>
           <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+          {hasHiddenSelection && <span className="object-tree-selection-marker" aria-hidden="true" />}
         </button>
         <button type="button" className="object-tree-node" aria-pressed={selection?.type === 'unit' && selection.unitId === unit.id}
           onClick={() => selectUnit(unit.id)}>{unit.name}</button>
       </div>
       <ul id={partsId} className="object-tree-parts" hidden={!expanded}>
-        <PartRows parts={unit.parts} selectedPartId={selectedPartId} onSelect={(id) => selectPart(id, unit.id)} />
+        <PartRows parts={unit.parts} selectedPartId={selectedPart?.partId ?? null} onSelect={(id) => selectPart(id, unit.id)} />
       </ul>
     </li>
   )
