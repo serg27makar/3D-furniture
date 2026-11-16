@@ -1,24 +1,27 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { createEmptyProject } from './factories'
+import { createCabinetTemplate } from '../domain/templates/cabinet'
+import { parseProjectV2, serializeProject } from '../persistence/projectFile'
 import { useEditorStore } from './store'
 
 describe('editor store edge cases', () => {
-  beforeEach(() => useEditorStore.setState({ project: createEmptyProject(), selectedPartId: null, error: null }))
+  beforeEach(() => useEditorStore.getState().newProject())
 
   it('keeps shelf IDs unique after delete and add', () => {
     const store = useEditorStore.getState()
     store.loadCabinet()
     useEditorStore.getState().addShelf()
-    useEditorStore.getState().selectPart('cabinet-shelf-1')
+    const [cabinet] = useEditorStore.getState().project.units
+    useEditorStore.getState().selectPart(cabinet.parts.find((part) => part.role === 'shelf-1')!.id, cabinet.id)
     useEditorStore.getState().deleteSelected()
     useEditorStore.getState().addShelf()
-    const ids = useEditorStore.getState().project.parts.map((part) => part.id)
+    const ids = useEditorStore.getState().project.units[0].parts.map((part) => part.id)
     expect(new Set(ids).size).toBe(ids.length)
   })
 
   it('reports an error instead of throwing when edited sides cannot accept a shelf', () => {
     useEditorStore.getState().loadCabinet()
-    useEditorStore.getState().selectPart('cabinet-left')
+    const [cabinet] = useEditorStore.getState().project.units
+    useEditorStore.getState().selectPart(cabinet.parts.find((part) => part.role === 'left')!.id, cabinet.id)
     useEditorStore.getState().updateSelected({ dimensions: { width: 18, height: 864, depth: 10 } })
     expect(() => useEditorStore.getState().addShelf()).not.toThrow()
     expect(useEditorStore.getState().error).toMatch(/полиц/i)
@@ -26,8 +29,69 @@ describe('editor store edge cases', () => {
 
   it('regenerates the whole cabinet with requested dimensions', () => {
     useEditorStore.getState().loadCabinet({ width: 1000, height: 750, depth: 500, panelThickness: 18, shelfCount: 2 })
-    const top = useEditorStore.getState().project.parts.find((part) => part.id === 'cabinet-top')!
+    const [cabinet] = useEditorStore.getState().project.units
+    const top = cabinet.parts.find((part) => part.role === 'top')!
     expect(top.dimensions).toEqual({ width: 1000, height: 18, depth: 500 })
-    expect(useEditorStore.getState().project.parts.filter((part) => part.kind === 'shelf')).toHaveLength(2)
+    expect(cabinet.parts.filter((part) => part.kind === 'shelf')).toHaveLength(2)
+  })
+
+  it('selects added and duplicated units and clears a selected child when its unit is removed', () => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet')
+    const [cabinet] = useEditorStore.getState().project.units
+    expect(useEditorStore.getState().selection).toEqual({ type: 'unit', unitId: cabinet.id })
+
+    store.duplicateUnit(cabinet.id)
+    const duplicate = useEditorStore.getState().project.units[1]
+    expect(useEditorStore.getState().selection).toEqual({ type: 'unit', unitId: duplicate.id })
+    store.selectPart(duplicate.parts[0].id, duplicate.id)
+    expect(useEditorStore.getState().selection).toEqual({ type: 'part', unitId: duplicate.id, partId: duplicate.parts[0].id })
+    store.removeUnit(duplicate.id)
+    expect(useEditorStore.getState().selection).toBeNull()
+    expect(useEditorStore.getState().project.units).toEqual([cabinet])
+  })
+
+  it('selects a loose board without a unit ID and rejects mismatched part ownership', () => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet')
+    const [cabinet] = useEditorStore.getState().project.units
+    store.addBoard()
+    const [board] = useEditorStore.getState().project.looseParts
+    expect(useEditorStore.getState().selection).toEqual({ type: 'part', partId: board.id })
+    store.selectPart(board.id, cabinet.id)
+    expect(useEditorStore.getState().selection).toBeNull()
+    store.selectUnit(cabinet.id)
+    expect(useEditorStore.getState().selection).toEqual({ type: 'unit', unitId: cabinet.id })
+  })
+
+  it('preserves selection across a valid resize and leaves geometry intact on an invalid resize', () => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet')
+    const [cabinet] = useEditorStore.getState().project.units
+    store.moveUnit(cabinet.id, { x: 214.5, y: 0, z: -180 })
+    store.resizeUnit(cabinet.id, { width: 950 })
+    const resizedState = useEditorStore.getState()
+    expect(resizedState.selection).toEqual({ type: 'unit', unitId: cabinet.id })
+    expect(resizedState.project.units[0]).toMatchObject({ params: { width: 950 }, position: { x: 214.5, y: 0, z: -180 } })
+    store.resizeUnit(cabinet.id, { width: 20 })
+    expect(useEditorStore.getState().project).toBe(resizedState.project)
+    expect(useEditorStore.getState().error).toBeTruthy()
+  })
+
+  it('opens a V1 cabinet and round-trips it with new units and loose parts as V2', () => {
+    const store = useEditorStore.getState()
+    const oldProject = createCabinetTemplate({ width: 800, height: 900, depth: 420, panelThickness: 18, shelfCount: 1 })
+    const savedShelf = oldProject.parts.find((part) => part.id === 'cabinet-shelf-1')!
+    savedShelf.position.y = 312
+    store.replaceProject(oldProject)
+    const [cabinet] = useEditorStore.getState().project.units
+    expect(cabinet.parts.find((part) => part.role === 'shelf-1')?.localPosition.y).toBe(312)
+    expect(useEditorStore.getState().selection).toBeNull()
+    store.addUnit('cabinet')
+    store.addBoard()
+    const { project } = useEditorStore.getState()
+    expect(project.units).toHaveLength(2)
+    expect(project.looseParts).toHaveLength(1)
+    expect(parseProjectV2(serializeProject(project))).toEqual({ ok: true, project })
   })
 })

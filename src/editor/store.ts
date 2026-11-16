@@ -1,88 +1,201 @@
 import { create } from 'zustand'
-import type { FurnitureProject, Part } from '../domain/types'
-import { createCabinetTemplate, type CabinetParams } from '../domain/templates/cabinet'
-import { addPart, removePart, updatePart } from './commands'
-import { createBoard, createEmptyProject, defaultMaterial, materials } from './factories'
+import { getRawCutDimensions } from '../domain/edgeBanding'
+import { migrateProject } from '../domain/migrateProject'
+import type { CabinetParams } from '../domain/templates/cabinet'
+import type { FurnitureProject, FurnitureProjectV2, FurnitureUnit, PartV2, Position, Selection } from '../domain/types'
+import { addUnit, duplicateUnit, moveUnit, projectEntityIds, removeUnit, reserveId, resizeUnit } from '../domain/units'
+import { isFinitePosition, validateDimensions } from '../domain/validation'
+import { createBoard, defaultMaterial, materials } from './factories'
 
 interface EditorState {
-  project: FurnitureProject
-  selectedPartId: string | null
+  project: FurnitureProjectV2
+  selection: Selection
   error: string | null
   documentRevision: number
   loadCabinet: (params?: CabinetParams) => void
+  addUnit: (templateId: string, params?: Record<string, number>) => void
+  removeUnit: (unitId: string) => void
+  duplicateUnit: (unitId: string) => void
+  moveUnit: (unitId: string, position: Position) => void
+  resizeUnit: (unitId: string, params: Record<string, number>) => void
   newProject: () => void
   addBoard: () => void
   addShelf: () => void
-  selectPart: (id: string | null) => void
-  updateSelected: (patch: Partial<Omit<Part, 'id'>>) => void
+  selectUnit: (unitId: string | null) => void
+  selectPart: (id: string | null, unitId?: string) => void
+  updateSelected: (patch: Partial<Omit<PartV2, 'id' | 'role'>>) => void
   deleteSelected: () => void
   setSelectedMaterial: (materialId: string) => void
-  replaceProject: (project: FurnitureProject) => void
+  replaceProject: (project: FurnitureProject | FurnitureProjectV2) => void
   setError: (error: string | null) => void
 }
 
-export const useEditorStore = create<EditorState>((set, get) => ({
-  project: createEmptyProject(),
-  selectedPartId: null,
-  error: null,
-  documentRevision: 0,
-  loadCabinet: (params = { width: 800, height: 900, depth: 420, panelThickness: 18, shelfCount: 1 }) => set((state) => ({
-    project: createCabinetTemplate(params),
-    selectedPartId: 'cabinet-shelf-1',
+function emptyProject(): FurnitureProjectV2 {
+  return { version: 2, name: 'Новий проєкт', units: [], looseParts: [] }
+}
+
+function getParts(project: FurnitureProjectV2, unitId?: string): PartV2[] {
+  return unitId === undefined ? project.looseParts : project.units.find((unit) => unit.id === unitId)?.parts ?? []
+}
+
+export function getSelectedPart(project: FurnitureProjectV2, selection: Selection): PartV2 | undefined {
+  if (selection?.type === 'part') {
+    return getParts(project, selection.unitId).find((part) => part.id === selection.partId)
+  }
+}
+
+function replaceParts(project: FurnitureProjectV2, parts: PartV2[], unitId?: string): FurnitureProjectV2 {
+  if (unitId === undefined) return { ...project, looseParts: parts }
+  return {
+    ...project,
+    units: project.units.map((unit) => {
+      if (unit.id !== unitId) return unit
+      const params = unit.templateId === 'cabinet'
+        ? { ...unit.params, shelfCount: parts.filter((part) => part.kind === 'shelf').length }
+        : unit.params
+      return { ...unit, params, parts }
+    }),
+  }
+}
+
+function selectionForUnit(unit: FurnitureUnit): Selection {
+  return { type: 'unit', unitId: unit.id }
+}
+
+type DocumentUpdate = Partial<Pick<EditorState, 'project' | 'selection' | 'documentRevision'>>
+
+export const useEditorStore = create<EditorState>((set, get) => {
+  const perform = (command: (state: EditorState) => DocumentUpdate, errorMessage: string) => {
+    set((state) => {
+      try {
+        return { ...command(state), error: null }
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : errorMessage }
+      }
+    })
+  }
+
+  const appendUnit = (
+    command: (project: FurnitureProjectV2) => FurnitureProjectV2,
+    selectAdded: (unit: FurnitureUnit) => Selection = selectionForUnit,
+  ) => perform(({ project: current }) => {
+    const project = command(current)
+    if (project === current) return {}
+    return { project, selection: selectAdded(project.units[project.units.length - 1]) }
+  }, 'Не вдалося додати меблі')
+
+  return {
+    project: emptyProject(),
+    selection: null,
     error: null,
-    documentRevision: state.documentRevision + 1,
-  })),
-  newProject: () => set((state) => ({ project: createEmptyProject(), selectedPartId: null, error: null, documentRevision: state.documentRevision + 1 })),
-  addBoard: () => {
-    const part = createBoard()
-    set((state) => ({ project: addPart(state.project, part), selectedPartId: part.id, error: null }))
-  },
-  addShelf: () => {
-    const state = get()
-    const sides = state.project.parts.filter((part) => part.id === 'cabinet-left' || part.id === 'cabinet-right')
-    if (sides.length < 2) return set({ error: 'Спочатку створіть тумбочку' })
-    const shelves = state.project.parts.filter((part) => part.kind === 'shelf')
-    const side = sides[0]
-    const thickness = side.material.thickness
-    const nextNumber = Math.max(0, ...shelves.map((part) => Number(part.id.match(/(\d+)$/)?.[1] ?? 0))) + 1
-    const shelfDepth = side.dimensions.depth - thickness
-    if (shelfDepth <= 0) return set({ error: 'Недостатня глибина для додавання полиці' })
-    const part: Part = {
-      id: `cabinet-shelf-${nextNumber}`,
-      name: `Полиця ${nextNumber}`,
-      kind: 'shelf',
-      position: { x: 0, y: side.dimensions.height * (shelves.length + 1) / (shelves.length + 2), z: 0 },
-      dimensions: { width: Math.abs(sides[1].position.x - sides[0].position.x) - thickness, height: thickness, depth: shelfDepth },
-      material: { ...defaultMaterial, thickness },
-    }
-    try {
-      set({ project: addPart(state.project, part), selectedPartId: part.id, error: null })
-    } catch (error) {
-      set({ error: error instanceof Error ? error.message : 'Не вдалося додати полицю' })
-    }
-  },
-  selectPart: (id) => set({ selectedPartId: id }),
-  updateSelected: (patch) => {
-    const state = get()
-    if (!state.selectedPartId) return
-    try {
-      set({ project: updatePart(state.project, state.selectedPartId, patch), error: null })
-    } catch (error) {
-      set({ error: error instanceof Error ? error.message : 'Некоректне значення' })
-    }
-  },
-  deleteSelected: () => {
-    const state = get()
-    if (!state.selectedPartId) return
-    set({ project: removePart(state.project, state.selectedPartId), selectedPartId: null })
-  },
-  setSelectedMaterial: (materialId) => {
-    const state = get()
-    if (!state.selectedPartId) return
-    const material = materials.find((candidate) => candidate.id === materialId)
-    if (!material) return set({ error: 'Матеріал не знайдено' })
-    set({ project: updatePart(state.project, state.selectedPartId, { material: { ...material } }), error: null })
-  },
-  replaceProject: (project) => set((state) => ({ project, selectedPartId: null, error: null, documentRevision: state.documentRevision + 1 })),
-  setError: (error) => set({ error }),
-}))
+    documentRevision: 0,
+    loadCabinet: (params) => appendUnit(
+      (project) => addUnit(project, 'cabinet', params && { ...params }),
+      // The current library opens the shelf properties immediately.
+      (unit) => {
+        const shelf = unit.parts.find((part) => part.kind === 'shelf')
+        return shelf ? { type: 'part', unitId: unit.id, partId: shelf.id } : selectionForUnit(unit)
+      },
+    ),
+    addUnit: (templateId, params) => appendUnit((project) => addUnit(project, templateId, params)),
+    duplicateUnit: (unitId) => appendUnit((project) => duplicateUnit(project, unitId)),
+    removeUnit: (unitId) => set(({ project, selection }) => ({
+      project: removeUnit(project, unitId),
+      selection: selection?.unitId === unitId ? null : selection,
+      error: null,
+    })),
+    moveUnit: (unitId, position) => perform(({ project }) => ({ project: moveUnit(project, unitId, position) }), 'Не вдалося перемістити меблі'),
+    resizeUnit: (unitId, params) => perform(({ project }) => ({ project: resizeUnit(project, unitId, params) }), 'Не вдалося змінити габарити'),
+    newProject: () => set((state) => ({ project: emptyProject(), selection: null, error: null, documentRevision: state.documentRevision + 1 })),
+    addBoard: () => set(({ project }) => {
+      const { position, ...board } = createBoard()
+      const id = reserveId(projectEntityIds(project), board.id)
+      const part: PartV2 = {
+        ...board, id, role: 'board', localPosition: position, thicknessAxis: 'y',
+        edgeBanding: { sides: [], thickness: 1, includedInFinishedSize: false },
+      }
+      return {
+        project: { ...project, looseParts: [...project.looseParts, part] },
+        selection: { type: 'part', partId: part.id },
+        error: null,
+      }
+    }),
+    addShelf: () => perform(({ project, selection }) => {
+      const cabinets = project.units.filter((unit) => unit.templateId === 'cabinet')
+      const cabinet = cabinets.find((unit) => unit.id === selection?.unitId) ?? cabinets.at(-1)
+      const left = cabinet?.parts.find((part) => part.role === 'left')
+      const right = cabinet?.parts.find((part) => part.role === 'right')
+      if (!cabinet || !left || !right) throw new Error('Спочатку створіть тумбочку з боковинами')
+      const shelves = cabinet.parts.filter((part) => part.kind === 'shelf')
+      const thickness = left.material.thickness
+      const nextNumber = shelves.reduce((last, part) => Math.max(last, Number(part.role.match(/^shelf-(\d+)$/)?.[1] ?? 0)), 0) + 1
+      const role = `shelf-${nextNumber}`
+      const id = reserveId(projectEntityIds(project), `${cabinet.id}-${role}`)
+      const part: PartV2 = {
+        id, role,
+        name: `Полиця ${nextNumber}`,
+        kind: 'shelf',
+        localPosition: {
+          x: (right.localPosition.x + left.localPosition.x) / 2,
+          y: left.localPosition.y - left.dimensions.height / 2 + left.dimensions.height * (shelves.length + 1) / (shelves.length + 2),
+          z: left.localPosition.z + thickness / 2,
+        },
+        dimensions: {
+          width: Math.abs(right.localPosition.x - left.localPosition.x) - thickness,
+          height: thickness,
+          depth: left.dimensions.depth - thickness,
+        },
+        thicknessAxis: 'y',
+        material: { ...defaultMaterial, thickness },
+        edgeBanding: { sides: [], thickness: 1, includedInFinishedSize: false },
+      }
+      if (!validateDimensions(part.dimensions).ok || !isFinitePosition(part.localPosition)) {
+        throw new Error('Недостатньо місця для додавання полиці')
+      }
+      return {
+        project: replaceParts(project, [...cabinet.parts, part], cabinet.id),
+        selection: { type: 'part', unitId: cabinet.id, partId: id },
+      }
+    }, 'Не вдалося додати полицю'),
+    selectUnit: (unitId) => set(({ project }) => ({
+      selection: unitId !== null && project.units.some((unit) => unit.id === unitId) ? { type: 'unit', unitId } : null,
+    })),
+    selectPart: (partId, unitId) => set(({ project }) => {
+      if (partId === null || !getParts(project, unitId).some((part) => part.id === partId)) return { selection: null }
+      return { selection: unitId === undefined ? { type: 'part', partId } : { type: 'part', unitId, partId } }
+    }),
+    updateSelected: (patch) => perform(({ project, selection }) => {
+      const current = getSelectedPart(project, selection)
+      if (!current || selection?.type !== 'part') return {}
+      const updated = structuredClone({ ...current, ...patch })
+      if (!validateDimensions(updated.dimensions).ok || !isFinitePosition(updated.localPosition)
+        || !Number.isFinite(updated.edgeBanding.thickness) || updated.edgeBanding.thickness <= 0
+        || new Set(updated.edgeBanding.sides).size !== updated.edgeBanding.sides.length
+        || !validateDimensions(getRawCutDimensions(updated)).ok) {
+        throw new Error('Некоректні параметри деталі')
+      }
+      const parts = getParts(project, selection.unitId).map((part) => part.id === current.id ? updated : part)
+      return { project: replaceParts(project, parts, selection.unitId) }
+    }, 'Некоректне значення'),
+    deleteSelected: () => {
+      const { project, selection, removeUnit } = get()
+      if (!selection) return
+      if (selection.type === 'unit') return removeUnit(selection.unitId)
+      const parts = getParts(project, selection.unitId).filter((part) => part.id !== selection.partId)
+      set({ project: replaceParts(project, parts, selection.unitId), selection: null, error: null })
+    },
+    setSelectedMaterial: (materialId) => {
+      const { selection, updateSelected } = get()
+      if (selection?.type !== 'part') return
+      const material = materials.find((candidate) => candidate.id === materialId)
+      if (!material) return set({ error: 'Матеріал не знайдено' })
+      updateSelected({ material })
+    },
+    replaceProject: (project) => perform((state) => ({
+      project: migrateProject(project),
+      selection: null,
+      documentRevision: state.documentRevision + 1,
+    }), 'Не вдалося відкрити проєкт'),
+    setError: (error) => set({ error }),
+  }
+})

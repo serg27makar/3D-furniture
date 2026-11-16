@@ -4,7 +4,7 @@ import { LibraryPanel } from './editor/components/LibraryPanel'
 import { PropertiesPanel } from './editor/components/PropertiesPanel'
 import { PartsListDialog } from './editor/components/PartsListDialog'
 import { useEditorStore } from './editor/store'
-import { parseProject, serializeProject } from './persistence/projectFile'
+import { parseProjectV2, serializeProject } from './persistence/projectFile'
 
 export default function App() {
   const project = useEditorStore((state) => state.project)
@@ -25,7 +25,7 @@ export default function App() {
   }
   const openFile = async (file?: File) => {
     if (!file) return
-    const result = parseProject(await file.text())
+    const result = parseProjectV2(await file.text())
     if (result.ok) replaceProject(result.project)
     else setError(result.message)
   }
