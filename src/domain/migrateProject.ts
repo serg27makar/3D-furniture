@@ -1,5 +1,6 @@
+import { getRawCutDimensions } from './edgeBanding'
 import { createCabinetTemplate } from './templates/cabinet'
-import type { Axis, FurnitureProject, FurnitureProjectV2, FurnitureUnit, Part, PartV2, Position } from './types'
+import type { Axis, EdgeBandingSide, FurnitureProject, FurnitureProjectV2, FurnitureUnit, Part, PartV2, Position } from './types'
 import { isFinitePosition, validateDimensions } from './validation'
 
 const invalidFormat = 'Файл має невідомий або пошкоджений формат'
@@ -9,6 +10,18 @@ const axes: Axis[] = ['x', 'y', 'z']
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isArrayOf<T>(value: unknown, isItem: (item: unknown) => item is T): value is T[] {
+  if (!Array.isArray(value)) return false
+  for (let index = 0; index < value.length; index += 1) {
+    if (!Object.hasOwn(value, index) || !isItem(value[index])) return false
+  }
+  return true
+}
+
+function isEdgeBandingSide(value: unknown): value is EdgeBandingSide {
+  return value === 'minU' || value === 'maxU' || value === 'minV' || value === 'maxV'
 }
 
 function isNonBlank(value: unknown): value is string {
@@ -35,17 +48,18 @@ function isLegacyPart(value: unknown): value is Part {
 
 export function isLegacyProject(value: unknown): value is FurnitureProject {
   return isRecord(value) && value.version === 1 && typeof value.name === 'string'
-    && Array.isArray(value.parts) && value.parts.every(isLegacyPart)
+    && isArrayOf(value.parts, isLegacyPart)
 }
 
 function isPartV2(value: unknown): value is PartV2 {
   if (!hasPartFields(value)) return false
-  const { role, localPosition, thicknessAxis, edgeBanding } = value as PartV2
+  const part = value as PartV2
+  const { role, localPosition, thicknessAxis, edgeBanding } = part
   return isNonBlank(role) && isFinitePosition(localPosition) && axes.includes(thicknessAxis)
-    && isRecord(edgeBanding) && Array.isArray(edgeBanding.sides)
-    && edgeBanding.sides.every((side) => ['minU', 'maxU', 'minV', 'maxV'].includes(side))
+    && isRecord(edgeBanding) && isArrayOf(edgeBanding.sides, isEdgeBandingSide)
     && new Set(edgeBanding.sides).size === edgeBanding.sides.length
     && isPositiveNumber(edgeBanding.thickness) && typeof edgeBanding.includedInFinishedSize === 'boolean'
+    && validateDimensions(getRawCutDimensions(part)).ok
 }
 
 function isFurnitureUnit(value: unknown): value is FurnitureUnit {
@@ -54,13 +68,13 @@ function isFurnitureUnit(value: unknown): value is FurnitureUnit {
   return isNonBlank(unit.id) && isNonBlank(unit.name) && isNonBlank(unit.templateId)
     && Number.isInteger(unit.templateVersion) && unit.templateVersion > 0 && isFinitePosition(unit.position)
     && isRecord(unit.params) && Object.values(unit.params).every(Number.isFinite)
-    && Array.isArray(unit.parts) && unit.parts.every(isPartV2)
+    && isArrayOf(unit.parts, isPartV2)
 }
 
 function isProjectV2(value: unknown): value is FurnitureProjectV2 {
   if (!isRecord(value) || value.version !== 2 || typeof value.name !== 'string'
-    || !Array.isArray(value.units) || !value.units.every(isFurnitureUnit)
-    || !Array.isArray(value.looseParts) || !value.looseParts.every(isPartV2)) return false
+    || !isArrayOf(value.units, isFurnitureUnit)
+    || !isArrayOf(value.looseParts, isPartV2)) return false
 
   const ids = value.units.flatMap((unit) => [unit.id, ...unit.parts.map((part) => part.id)])
     .concat(value.looseParts.map((part) => part.id))
@@ -143,24 +157,35 @@ function inferCabinet(project: FurnitureProject, usedIds: Set<string>): Furnitur
   if (!matchesStructure) return
 
   const structuralIds = new Set(structure.map((part) => part.id))
-  const shelves = project.parts.filter((part) => part.kind === 'shelf' && /^cabinet-shelf-[1-9]\d*$/.test(part.id))
-  const shelfIds = new Set(shelves.map((part) => part.id))
-  const parts = project.parts
-    .filter((part) => structuralIds.has(part.id) || shelfIds.has(part.id))
-    .map((part) => toV2Part(part, {
+  const parts: PartV2[] = []
+  let shelfCount = 0
+  for (const part of project.parts) {
+    const isStructural = structuralIds.has(part.id)
+    const isShelf = part.kind === 'shelf' && /^cabinet-shelf-[1-9]\d*$/.test(part.id)
+    if (!isStructural && !isShelf) continue
+
+    const localPosition = {
       x: part.position.x - position.x,
       y: part.position.y - position.y,
       z: part.position.z - position.z,
-    }, part.id.slice('cabinet-'.length), getCabinetPartAxis(part)))
+    }
+    // A finite local coordinate can still lose precision when translated back to world space.
+    if (!axes.every((axis) => position[axis] + localPosition[axis] === part.position[axis])) {
+      if (isStructural) return
+      continue
+    }
 
-  if (!parts.every((part) => isFinitePosition(part.localPosition))) return
+    parts.push(toV2Part(part, localPosition, part.id.slice('cabinet-'.length), getCabinetPartAxis(part)))
+    if (isShelf) shelfCount += 1
+  }
+
   return {
     id: newId('cabinet', usedIds),
     name: isNonBlank(project.name) ? project.name : 'Тумбочка',
     templateId: 'cabinet',
     templateVersion: 1,
     position,
-    params: { width, height, depth, panelThickness, shelfCount: shelves.length },
+    params: { width, height, depth, panelThickness, shelfCount },
     parts,
   }
 }

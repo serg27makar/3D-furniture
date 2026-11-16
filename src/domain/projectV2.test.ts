@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseProjectV2, serializeProject } from '../persistence/projectFile'
+import { migrateProject } from './migrateProject'
 import type { FurnitureProjectV2, PartV2 } from './types'
 
 const part: PartV2 = {
@@ -45,5 +46,39 @@ describe('version 2 project files', () => {
     const result = parseProjectV2(JSON.stringify(invalid))
     expect(result.ok).toBe(false)
     expect(result).not.toHaveProperty('project')
+  })
+
+  it.each([
+    { width: 10, height: 18, depth: 11 },
+    { width: 11, height: 18, depth: 10 },
+    { width: 9, height: 18, depth: 11 },
+  ])('rejects a non-positive raw cut from $width × $depth mm finished shelf dimensions', (dimensions) => {
+    const shelf = {
+      ...part,
+      dimensions,
+      thicknessAxis: 'y',
+      edgeBanding: { sides: ['minU', 'maxU', 'minV', 'maxV'], thickness: 5, includedInFinishedSize: true },
+    }
+    expect(parseProjectV2(JSON.stringify({ ...project, units: [], looseParts: [shelf] })).ok).toBe(false)
+  })
+
+  it('accepts included banding that leaves a positive raw cut on both face axes', () => {
+    const shelf: PartV2 = {
+      ...part,
+      dimensions: { width: 11, height: 18, depth: 11 },
+      thicknessAxis: 'y',
+      edgeBanding: { sides: ['minU', 'maxU', 'minV', 'maxV'], thickness: 5, includedInFinishedSize: true },
+    }
+    const bandedProject = { ...project, units: [], looseParts: [shelf] }
+    expect(parseProjectV2(serializeProject(bandedProject))).toEqual({ ok: true, project: bandedProject })
+  })
+
+  it.each([
+    ['units', { ...project, units: new Array(1) }],
+    ['loose parts', { ...project, looseParts: new Array(1) }],
+    ['unit parts', { ...project, units: [{ ...project.units[0], parts: new Array(1) }] }],
+    ['edge banding sides', { ...project, looseParts: [{ ...part, id: 'spare-left', edgeBanding: { ...part.edgeBanding, sides: new Array(1) } }] }],
+  ])('rejects sparse %s in direct migration', (_, invalid) => {
+    expect(() => migrateProject(invalid)).toThrow()
   })
 })

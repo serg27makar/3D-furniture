@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseProjectV2, serializeProject } from '../persistence/projectFile'
+import { isLegacyProject } from './migrateProject'
 import { createCabinetTemplate } from './templates/cabinet'
 import type { Part } from './types'
 
@@ -66,6 +67,36 @@ describe('version 1 project migration', () => {
       thicknessAxis: 'y',
       edgeBanding: { sides: [] },
     })
+  })
+
+  it('preserves a legacy shelf whose saved world position cannot be represented relative to the cabinet', () => {
+    const cabinet = createCabinetTemplate(params)
+    const project = {
+      ...cabinet,
+      parts: cabinet.parts.map((part) => ({
+        ...part,
+        position: { ...part.position, x: part.kind === 'shelf' ? 1 : 1e16 + part.position.x },
+      })),
+    }
+    const result = parseProjectV2(serializeProject(project))
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const projectedPositions = new Map(result.project.looseParts.map((part) => [part.id, part.localPosition]))
+    for (const unit of result.project.units) {
+      for (const part of unit.parts) {
+        projectedPositions.set(part.id, {
+          x: unit.position.x + part.localPosition.x,
+          y: unit.position.y + part.localPosition.y,
+          z: unit.position.z + part.localPosition.z,
+        })
+      }
+    }
+    expect(projectedPositions).toEqual(new Map(project.parts.map((part) => [part.id, part.position])))
+  })
+
+  it('rejects sparse legacy parts before attempting migration', () => {
+    expect(isLegacyProject({ version: 1, name: 'Sparse cabinet', parts: new Array(1) })).toBe(false)
   })
 
   it.each(['incomplete', 'inconsistent'])('preserves an %s cabinet as loose parts', (scenario) => {
