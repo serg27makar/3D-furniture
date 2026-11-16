@@ -1,6 +1,6 @@
 import type { Part } from '../domain/types'
 
-export function getPartAppearance(part: Part, selected: boolean) {
+export function getPartAppearance(part: Pick<Part, 'material'>, selected: boolean) {
   return {
     materialColor: part.material.color,
     emissive: selected ? '#f0a64b' : '#000000',

@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
@@ -45,13 +45,18 @@ describe('App', () => {
     const user = userEvent.setup()
     render(<App />)
     await user.click(screen.getByRole('button', { name: 'Створити тумбочку' }))
+    const [first] = useEditorStore.getState().project.units
+    expect(useEditorStore.getState().selection).toEqual({ type: 'unit', unitId: first.id })
+    const tree = within(screen.getByRole('region', { name: 'Об’єкти проєкту' }))
+    await user.click(tree.getByRole('button', { name: 'Полиця 1' }))
     const width = screen.getByRole('spinbutton', { name: 'Ширина, мм' })
     await user.clear(width)
     await user.type(width, '600')
     await user.tab()
     await user.click(screen.getByRole('button', { name: 'Створити тумбочку' }))
-    expect(screen.getByRole('spinbutton', { name: 'Ширина, мм' })).toHaveValue(764)
     const { units } = useEditorStore.getState().project
+    expect(useEditorStore.getState().selection).toEqual({ type: 'unit', unitId: units[1].id })
+    expect(screen.getByRole('spinbutton', { name: 'Ширина, мм' })).toHaveValue(800)
     expect(units.map((unit) => unit.parts.find((part) => part.role === 'shelf-1')?.dimensions.width)).toEqual([600, 764])
   })
 
@@ -59,6 +64,7 @@ describe('App', () => {
     const user = userEvent.setup()
     render(<App />)
     await user.click(screen.getByRole('button', { name: 'Створити тумбочку' }))
+    await user.click(screen.getByRole('button', { name: 'Полиця 1' }))
     const before = useEditorStore.getState()
     const [cabinet] = before.project.units
     expect(screen.getByRole('spinbutton', { name: 'Ширина, мм' })).toHaveValue(764)
@@ -74,5 +80,79 @@ describe('App', () => {
     })
     expect(screen.getByRole('spinbutton', { name: 'Ширина, мм' })).toHaveValue(864)
     expect(screen.getByRole('spinbutton', { name: 'Y, мм' })).toHaveValue(600)
+  })
+
+  it('moves and resizes the selected unit independently of the next template insertion', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: 'Створити тумбочку' }))
+    const width = screen.getByRole('spinbutton', { name: 'Ширина, мм' })
+    await user.clear(width)
+    await user.type(width, '950')
+    expect(width).toHaveFocus()
+    const x = screen.getByRole('spinbutton', { name: 'X, мм' })
+    await user.clear(x)
+    await user.type(x, '150.5')
+    await user.click(screen.getByRole('button', { name: 'Створити тумбочку' }))
+
+    const [first, second] = useEditorStore.getState().project.units
+    expect(first).toMatchObject({ position: { x: 150.5 }, params: { width: 950 } })
+    expect(first.parts.find((part) => part.role === 'top')?.dimensions.width).toBe(950)
+    expect(second.params.width).toBe(800)
+  })
+
+  it('restores the displayed dimension when a unit resize is rejected', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: 'Створити тумбочку' }))
+    const width = screen.getByRole('spinbutton', { name: 'Ширина, мм' })
+    await user.clear(width)
+    await user.type(width, '20')
+    await user.tab()
+
+    expect(screen.getByRole('alert')).toBeVisible()
+    expect(width).toHaveValue(800)
+    expect(useEditorStore.getState().project.units[0].params.width).toBe(800)
+  })
+
+  it('refreshes the selected unit fields when domain commands move or resize it', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: 'Створити тумбочку' }))
+    const store = useEditorStore.getState()
+    const [unit] = store.project.units
+
+    act(() => {
+      store.moveUnit(unit.id, { x: 150.5, y: 0, z: -300 })
+      store.resizeUnit(unit.id, { width: 950 })
+    })
+
+    expect(screen.getByRole('spinbutton', { name: 'X, мм' })).toHaveValue(150.5)
+    expect(screen.getByRole('spinbutton', { name: 'Ширина, мм' })).toHaveValue(950)
+
+    const x = screen.getByRole('spinbutton', { name: 'X, мм' })
+    await user.clear(x)
+    act(() => store.moveUnit(unit.id, { x: 0, y: 0, z: -300 }))
+    expect(x).toHaveValue(0)
+  })
+
+  it('duplicates and deletes the selected unit through its properties', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: 'Створити тумбочку' }))
+    const [original] = useEditorStore.getState().project.units
+    await user.click(screen.getByRole('button', { name: 'Дублювати' }))
+
+    const [, copy] = useEditorStore.getState().project.units
+    expect(copy.id).not.toBe(original.id)
+    expect(useEditorStore.getState().selection).toEqual({ type: 'unit', unitId: copy.id })
+    const tree = within(screen.getByRole('region', { name: 'Об’єкти проєкту' }))
+    const copyButton = tree.getByRole('button', { name: copy.name })
+    expect(copyButton).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(screen.getByRole('button', { name: 'Видалити' }))
+    expect(copyButton).not.toBeInTheDocument()
+    expect(useEditorStore.getState().selection).toBeNull()
+    expect(useEditorStore.getState().project.units).toEqual([original])
   })
 })

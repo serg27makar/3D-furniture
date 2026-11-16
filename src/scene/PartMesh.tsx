@@ -1,27 +1,26 @@
 import type { ThreeEvent } from '@react-three/fiber'
 import { Edges } from '@react-three/drei'
-import type { Part } from '../domain/types'
-import { millimetersToSceneUnits } from './units'
+import type { PartV2 } from '../domain/types'
+import { millimetersToSceneUnits, toScenePosition } from './units'
 import { getPartAppearance } from './partAppearance'
 
 interface PartMeshProps {
-  part: Part
+  part: PartV2
   selected: boolean
-  onSelect: (id: string) => void
+  onSelect?: (id: string) => void
 }
 
 export function PartMesh({ part, selected, onSelect }: PartMeshProps) {
   const { width, height, depth } = part.dimensions
-  const { x, y, z } = part.position
   const appearance = getPartAppearance(part, selected)
   const handleClick = (event: ThreeEvent<MouseEvent>) => {
     event.stopPropagation()
-    onSelect(part.id)
+    onSelect?.(part.id)
   }
   return (
     <mesh
-      position={[millimetersToSceneUnits(x), millimetersToSceneUnits(y), millimetersToSceneUnits(z)]}
-      onClick={handleClick}
+      position={toScenePosition(part.localPosition)}
+      onClick={onSelect ? handleClick : undefined}
       castShadow
       receiveShadow
     >

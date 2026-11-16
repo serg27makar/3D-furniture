@@ -90,7 +90,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
     documentRevision: 0,
     loadCabinet: (params) => appendUnit(
       (project) => addUnit(project, 'cabinet', params && { ...params }),
-      // The current library opens the shelf properties immediately.
+      // Retain shelf-first selection for legacy loadCabinet callers.
       (unit) => {
         const shelf = unit.parts.find((part) => part.kind === 'shelf')
         return shelf ? { type: 'part', unitId: unit.id, partId: shelf.id } : selectionForUnit(unit)

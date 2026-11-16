@@ -1,17 +1,69 @@
+import { getTemplate } from '../../domain/templates/registry'
+import type { FurnitureUnit, Position } from '../../domain/types'
 import { getSelectedPart, useEditorStore } from '../store'
 import { NumberField } from './NumberField'
 import { materials } from '../factories'
 
+function PositionFields({ position, onChange }: { position: Position; onChange: (position: Position) => void }) {
+  return (
+    <fieldset><legend>Положення</legend>
+      {(['x', 'y', 'z'] as const).map((axis) => (
+        <NumberField key={axis} label={`${axis.toUpperCase()}, мм`} value={position[axis]}
+          onCommit={(value) => onChange({ ...position, [axis]: value })} />
+      ))}
+    </fieldset>
+  )
+}
+
+const unitDimensions = {
+  width: 'Ширина, мм',
+  height: 'Висота, мм',
+  depth: 'Глибина, мм',
+  panelThickness: 'Товщина плити, мм',
+}
+
+function UnitProperties({ unit }: { unit: FurnitureUnit }) {
+  const moveUnit = useEditorStore((state) => state.moveUnit)
+  const resizeUnit = useEditorStore((state) => state.resizeUnit)
+  const duplicateUnit = useEditorStore((state) => state.duplicateUnit)
+  const removeUnit = useEditorStore((state) => state.removeUnit)
+  const template = getTemplate(unit.templateId, unit.templateVersion)
+  const sizeFields = Object.entries(unitDimensions).filter(([key]) => Object.hasOwn(unit.params, key))
+
+  return (
+    <aside className="panel properties">
+      <h2>Властивості</h2>
+      <div className="selection-name"><strong>{unit.name}</strong><span>меблева одиниця</span></div>
+      {template && sizeFields.length > 0 && (
+        <fieldset><legend>Габарити</legend>
+          {sizeFields.map(([key, label]) => (
+            <NumberField key={key} label={label} min={0} value={unit.params[key]}
+              onCommit={(value) => resizeUnit(unit.id, { [key]: value })} />
+          ))}
+        </fieldset>
+      )}
+      <PositionFields position={unit.position} onChange={(position) => moveUnit(unit.id, position)} />
+      <div className="unit-actions">
+        <button type="button" className="button secondary" onClick={() => duplicateUnit(unit.id)}>Дублювати</button>
+        <button type="button" className="button danger" onClick={() => removeUnit(unit.id)}>Видалити</button>
+      </div>
+    </aside>
+  )
+}
+
 export function PropertiesPanel() {
   const selected = useEditorStore((state) => getSelectedPart(state.project, state.selection))
+  const unit = useEditorStore(({ project, selection }) => selection?.type === 'unit'
+    ? project.units.find((candidate) => candidate.id === selection.unitId)
+    : undefined)
   const update = useEditorStore((state) => state.updateSelected)
   const remove = useEditorStore((state) => state.deleteSelected)
   const setMaterial = useEditorStore((state) => state.setSelectedMaterial)
   const documentRevision = useEditorStore((state) => state.documentRevision)
-  if (!selected) return <aside className="panel properties empty"><div><h2>Властивості</h2><p>Виберіть деталь на сцені або додайте її з бібліотеки.</p></div></aside>
+  if (unit) return <UnitProperties key={`${unit.id}-${documentRevision}`} unit={unit} />
+  if (!selected) return <aside className="panel properties empty"><div><h2>Властивості</h2><p>Виберіть меблеву одиницю або деталь.</p></div></aside>
 
   const dimension = (key: 'width' | 'height' | 'depth') => (value: number) => update({ dimensions: { ...selected.dimensions, [key]: value } })
-  const position = (key: 'x' | 'y' | 'z') => (value: number) => update({ localPosition: { ...selected.localPosition, [key]: value } })
   return (
     <aside className="panel properties">
       <h2>Властивості</h2>
@@ -21,11 +73,8 @@ export function PropertiesPanel() {
         <NumberField key={`${selected.id}-height-${documentRevision}`} label="Висота, мм" min={0.001} value={selected.dimensions.height} onCommit={dimension('height')} />
         <NumberField key={`${selected.id}-depth-${documentRevision}`} label="Глибина, мм" min={0.001} value={selected.dimensions.depth} onCommit={dimension('depth')} />
       </fieldset>
-      <fieldset><legend>Положення</legend>
-        <NumberField key={`${selected.id}-x-${documentRevision}`} label="X, мм" value={selected.localPosition.x} onCommit={position('x')} />
-        <NumberField key={`${selected.id}-y-${documentRevision}`} label="Y, мм" value={selected.localPosition.y} onCommit={position('y')} />
-        <NumberField key={`${selected.id}-z-${documentRevision}`} label="Z, мм" value={selected.localPosition.z} onCommit={position('z')} />
-      </fieldset>
+      <PositionFields key={`${selected.id}-${documentRevision}`} position={selected.localPosition}
+        onChange={(localPosition) => update({ localPosition })} />
       <fieldset><legend>Матеріал</legend><div className="material-row"><span style={{ background: selected.material.color }} /><label>Матеріал<select aria-label="Матеріал" value={selected.material.id} onChange={(event) => setMaterial(event.target.value)}>{materials.map((material) => <option key={material.id} value={material.id}>{material.name}</option>)}</select></label></div></fieldset>
       <button className="button danger wide" onClick={remove}>Видалити деталь</button>
     </aside>

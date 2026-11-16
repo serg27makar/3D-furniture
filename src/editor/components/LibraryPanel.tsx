@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { useEditorStore } from '../store'
+import { ObjectTree } from './ObjectTree'
 
 export function LibraryPanel() {
-  const loadCabinet = useEditorStore((state) => state.loadCabinet)
+  const addUnit = useEditorStore((state) => state.addUnit)
   const addBoard = useEditorStore((state) => state.addBoard)
   const addShelf = useEditorStore((state) => state.addShelf)
   const [size, setSize] = useState({ width: 800, height: 900, depth: 420 })
@@ -14,7 +15,7 @@ export function LibraryPanel() {
     <aside className="panel library">
       <h2>Бібліотека</h2>
       <p className="eyebrow">Шаблони</p>
-      <button className="asset-card" onClick={() => loadCabinet({ ...size, panelThickness: 18, shelfCount: 1 })} aria-label="Створити тумбочку">
+      <button className="asset-card" onClick={() => addUnit('cabinet', size)} aria-label="Створити тумбочку">
         <span className="asset-icon cabinet-icon" />
         <span><strong>Тумбочка</strong><small>800 × 900 × 420 мм</small></span>
       </button>
@@ -29,6 +30,7 @@ export function LibraryPanel() {
         <span><strong>Дошка</strong><small>Вільна прямокутна деталь</small></span>
       </button>
       <button className="button secondary wide" onClick={addShelf}>Додати полицю</button>
+      <ObjectTree />
     </aside>
   )
 }
