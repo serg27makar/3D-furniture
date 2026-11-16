@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createCabinetTemplate } from './cabinet'
+import { createCabinetTemplate, generateCabinetParts } from './cabinet'
 
 describe('createCabinetTemplate', () => {
   it('creates the default 800 × 900 × 420 cabinet with one shelf', () => {
@@ -28,5 +28,15 @@ describe('createCabinetTemplate', () => {
     const shelf = project.parts.find((part) => part.kind === 'shelf')!
     expect(left.position.y + left.dimensions.height / 2).toBe(top.position.y - top.dimensions.height / 2)
     expect(shelf.position.z - shelf.dimensions.depth / 2).toBe(back.position.z + back.dimensions.depth / 2)
+  })
+})
+
+describe('generateCabinetParts', () => {
+  it('keeps shelf positions finite when a tall opening times the shelf index would overflow', () => {
+    const parts = generateCabinetParts({ width: 800, height: 1e308, depth: 420, panelThickness: 18, shelfCount: 2 })
+    const shelves = parts.filter((part) => part.kind === 'shelf')
+    expect(shelves).toHaveLength(2)
+    expect(shelves[0].localPosition.y / 1e308).toBeCloseTo(1 / 3)
+    expect(shelves[1].localPosition.y / 1e308).toBeCloseTo(2 / 3)
   })
 })

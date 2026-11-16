@@ -1,6 +1,5 @@
 import { create } from 'zustand'
-import { getRawCutDimensions } from '../domain/edgeBanding'
-import { migrateProject } from '../domain/migrateProject'
+import { isPartV2, migrateProject } from '../domain/migrateProject'
 import type { CabinetParams } from '../domain/templates/cabinet'
 import type { FurnitureProject, FurnitureProjectV2, FurnitureUnit, PartV2, Position, Selection } from '../domain/types'
 import { addUnit, duplicateUnit, moveUnit, projectEntityIds, removeUnit, reserveId, resizeUnit } from '../domain/units'
@@ -105,7 +104,12 @@ export const useEditorStore = create<EditorState>((set, get) => {
       error: null,
     })),
     moveUnit: (unitId, position) => perform(({ project }) => ({ project: moveUnit(project, unitId, position) }), 'Не вдалося перемістити меблі'),
-    resizeUnit: (unitId, params) => perform(({ project }) => ({ project: resizeUnit(project, unitId, params) }), 'Не вдалося змінити габарити'),
+    resizeUnit: (unitId, params) => perform(({ project, selection, documentRevision }) => {
+      const resized = resizeUnit(project, unitId, params)
+      const selected = getSelectedPart(project, selection)
+      const partRegenerated = selected !== undefined && selected !== getSelectedPart(resized, selection)
+      return { project: resized, documentRevision: documentRevision + Number(partRegenerated) }
+    }, 'Не вдалося змінити габарити'),
     newProject: () => set((state) => ({ project: emptyProject(), selection: null, error: null, documentRevision: state.documentRevision + 1 })),
     addBoard: () => set(({ project }) => {
       const { position, ...board } = createBoard()
@@ -167,11 +171,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
     updateSelected: (patch) => perform(({ project, selection }) => {
       const current = getSelectedPart(project, selection)
       if (!current || selection?.type !== 'part') return {}
-      const updated = structuredClone({ ...current, ...patch })
-      if (!validateDimensions(updated.dimensions).ok || !isFinitePosition(updated.localPosition)
-        || !Number.isFinite(updated.edgeBanding.thickness) || updated.edgeBanding.thickness <= 0
-        || new Set(updated.edgeBanding.sides).size !== updated.edgeBanding.sides.length
-        || !validateDimensions(getRawCutDimensions(updated)).ok) {
+      const updated = structuredClone({ ...current, ...patch, id: current.id, role: current.role })
+      if (!isPartV2(updated)) {
         throw new Error('Некоректні параметри деталі')
       }
       const parts = getParts(project, selection.unitId).map((part) => part.id === current.id ? updated : part)

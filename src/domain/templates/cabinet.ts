@@ -44,7 +44,8 @@ export function generateCabinetParts(params: Readonly<Record<string, number>>): 
     part('plinth', 'Цоколь', 'panel', 'z', 0, t * 1.5, depth / 2 - t / 2, innerWidth, t, t),
   ]
   for (let index = 0; index < shelfCount; index += 1) {
-    const y = t + (innerHeight * (index + 1)) / (shelfCount + 1)
+    const proportion = (index + 1) / (shelfCount + 1)
+    const y = t + innerHeight * proportion
     parts.push(part(`shelf-${index + 1}`, `Полиця ${index + 1}`, 'shelf', 'y', 0, y, t / 2, innerWidth, t, depth - t))
   }
   return parts

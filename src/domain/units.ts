@@ -1,7 +1,7 @@
-import { getRawCutDimensions } from './edgeBanding'
+import { isPartV2 } from './migrateProject'
 import { getTemplate } from './templates/registry'
 import type { FurnitureProjectV2, FurnitureUnit, PartV2, Position } from './types'
-import { isFinitePosition, validateDimensions } from './validation'
+import { isFinitePosition } from './validation'
 
 const placementClearance = 100
 const origin = { x: 0, y: 0, z: 0 }
@@ -120,6 +120,7 @@ export function addUnit(project: FurnitureProjectV2, templateId: string, overrid
   const parts = template.generate(params).map((part) => ({
     ...structuredClone(part), id: reserveId(ids, `${id}-${part.role}`),
   }))
+  if (!parts.every(isPartV2)) throw new Error('Шаблон створив некоректну деталь')
   const unit: FurnitureUnit = {
     id,
     name: uniqueName(project, template.name),
@@ -170,9 +171,7 @@ export function resizeUnit(project: FurnitureProjectV2, unitId: string, override
     if (!Object.values(params).every(Number.isFinite)) throw new Error('Некоректні параметри шаблону')
     template.validate(params)
     const resized = template.resize(unit, params)
-    if (resized.parts.some((part) =>
-      !isFinitePosition(part.localPosition) || !validateDimensions(part.dimensions).ok || !validateDimensions(getRawCutDimensions(part)).ok,
-    )) {
+    if (!resized.parts.every(isPartV2)) {
       throw new Error('Зміна габаритів залишає некоректні розміри деталі')
     }
     return { ...unit, ...resized }

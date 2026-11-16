@@ -51,7 +51,7 @@ export function isLegacyProject(value: unknown): value is FurnitureProject {
     && isArrayOf(value.parts, isLegacyPart)
 }
 
-function isPartV2(value: unknown): value is PartV2 {
+export function isPartV2(value: unknown): value is PartV2 {
   if (!hasPartFields(value)) return false
   const part = value as PartV2
   const { role, localPosition, thicknessAxis, edgeBanding } = part

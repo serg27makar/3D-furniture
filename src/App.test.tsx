@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
@@ -53,5 +53,26 @@ describe('App', () => {
     expect(screen.getByRole('spinbutton', { name: 'Ширина, мм' })).toHaveValue(764)
     const { units } = useEditorStore.getState().project
     expect(units.map((unit) => unit.parts.find((part) => part.role === 'shelf-1')?.dimensions.width)).toEqual([600, 764])
+  })
+
+  it('refreshes the selected shelf fields when the cabinet is resized', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: 'Створити тумбочку' }))
+    const before = useEditorStore.getState()
+    const [cabinet] = before.project.units
+    expect(screen.getByRole('spinbutton', { name: 'Ширина, мм' })).toHaveValue(764)
+    expect(screen.getByRole('spinbutton', { name: 'Y, мм' })).toHaveValue(450)
+
+    act(() => before.resizeUnit(cabinet.id, { width: 900, height: 1200 }))
+
+    const after = useEditorStore.getState()
+    expect(after.selection).toEqual(before.selection)
+    expect(after.project.units[0].parts.find((part) => part.role === 'shelf-1')).toMatchObject({
+      dimensions: { width: 864 },
+      localPosition: { y: 600 },
+    })
+    expect(screen.getByRole('spinbutton', { name: 'Ширина, мм' })).toHaveValue(864)
+    expect(screen.getByRole('spinbutton', { name: 'Y, мм' })).toHaveValue(600)
   })
 })

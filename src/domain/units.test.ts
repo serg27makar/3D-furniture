@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { parseProjectV2, serializeProject } from '../persistence/projectFile'
 import { migrateProject } from './migrateProject'
 import { getTemplate } from './templates/registry'
 import type { FurnitureProjectV2, FurnitureUnit, PartV2 } from './types'
@@ -45,6 +46,11 @@ describe('unit commands', () => {
     })
     expect(() => addUnit(empty, 'missing')).toThrow()
     expect(() => addUnit(empty, 'cabinet', { width: 30 })).toThrow()
+  })
+
+  it('creates a reopenable project from a large finite cabinet height', () => {
+    const project = addUnit(empty, 'cabinet', { height: 1e308, shelfCount: 2 })
+    expect(parseProjectV2(serializeProject(project))).toEqual({ ok: true, project })
   })
 
   it('uses the nearest deterministic position with 100 mm clearance around units and loose parts', () => {

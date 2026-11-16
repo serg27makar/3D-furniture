@@ -64,6 +64,40 @@ describe('editor store edge cases', () => {
     expect(useEditorStore.getState().selection).toEqual({ type: 'unit', unitId: cabinet.id })
   })
 
+  it('preserves the selected part identity when passed a full sibling part as a patch', () => {
+    const store = useEditorStore.getState()
+    store.loadCabinet()
+    const [cabinet] = useEditorStore.getState().project.units
+    const shelf = cabinet.parts.find((part) => part.role === 'shelf-1')!
+    const left = cabinet.parts.find((part) => part.role === 'left')!
+
+    store.updateSelected(left)
+
+    const { project, selection } = useEditorStore.getState()
+    expect(selection).toEqual({ type: 'part', unitId: cabinet.id, partId: shelf.id })
+    expect(project.units[0].parts.find((part) => part.id === shelf.id)).toMatchObject({
+      id: shelf.id,
+      role: shelf.role,
+      name: left.name,
+      dimensions: left.dimensions,
+    })
+    expect(parseProjectV2(serializeProject(project))).toEqual({ ok: true, project })
+  })
+
+  it.each(['name', 'material'] as const)('rejects a selected part patch with an invalid %s', (field) => {
+    const store = useEditorStore.getState()
+    store.loadCabinet()
+    const before = useEditorStore.getState()
+    const shelf = before.project.units[0].parts.find((part) => part.role === 'shelf-1')!
+
+    store.updateSelected(field === 'name' ? { name: ' ' } : { material: { ...shelf.material, thickness: 0 } })
+
+    const { project, selection, error } = useEditorStore.getState()
+    expect(project).toBe(before.project)
+    expect(selection).toBe(before.selection)
+    expect(error).toBeTruthy()
+  })
+
   it('preserves selection across a valid resize and leaves geometry intact on an invalid resize', () => {
     const store = useEditorStore.getState()
     store.addUnit('cabinet')
