@@ -169,3 +169,28 @@ it('ignores an action for a warning that has already fallen back to another part
   expect(state().project).toBe(before)
   expect(state().history).toBe(history)
 })
+
+it('keeps a held Space activation tied to the warning that had focus at keydown', async () => {
+  state().replaceProject(project([
+    board('A', at(0, 25, 50), 100, 50, 100), board('stop A', at(150, 25, 50), 100, 50, 100),
+    board('B', at(0, 225, 50), 100, 50, 100), board('stop B', at(163, 225, 50), 100, 50, 100),
+  ]))
+  render(<Notice />)
+  act(() => {
+    dragBoardTo('A', 0.08)
+    dragBoardTo('B', 0.08)
+  })
+  const user = userEvent.setup()
+  screen.getByRole('button', { name: 'Виправити автоматично' }).focus()
+  await user.keyboard('[Space>]')
+  act(() => state().movePart(pickPart('stop B'), at(400, 225, 50)))
+  const before = state().project
+  const history = state().history
+  expect(screen.getByRole('status')).toHaveTextContent('Перетин 30 мм')
+
+  await user.keyboard('[/Space]')
+
+  expect(screen.getByRole('status')).toHaveTextContent('Цей перетин уже не актуальний')
+  expect(state().project).toBe(before)
+  expect(state().history).toBe(history)
+})

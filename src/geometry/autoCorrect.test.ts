@@ -1,8 +1,57 @@
 import { describe, expect, it } from 'vitest'
+import type { Axis, Position } from '../domain/types'
 import { addUnit } from '../domain/units'
-import { at, board, pickPart, pickUnit, project, unit } from '../test/placementFixtures'
+import { at, board, box, pickPart, pickUnit, project, unit } from '../test/placementFixtures'
 import { findSafeCorrection } from './autoCorrect'
 import { analyzePlacement } from './relations'
+
+const directions = ['x', 'y', 'z'] as const
+type Box = ReturnType<typeof box>
+type BoxRelation = 'gap' | 'overlap' | 'touch' | `${Axis}-${'min' | 'max'}`
+
+function centeredBox(x: number, y: number, z: number, width: number, height: number, depth: number): Box {
+  return box([x - width / 2, x + width / 2], [y - height / 2, y + height / 2], [z - depth / 2, z + depth / 2])
+}
+
+function oracleRelation(source: Box, target: Box, active: Axis = 'x', shift = 0): BoxRelation {
+  let contact: BoxRelation | undefined
+  for (const axis of directions) {
+    const movement = axis === active ? shift : 0
+    const left = source.min[axis] + movement
+    const right = source.max[axis] + movement
+    if (right < target.min[axis] || left > target.max[axis]) return 'gap'
+    if (right === target.min[axis] || left === target.max[axis]) {
+      contact = contact ? 'touch' : `${axis}-${right === target.min[axis] ? 'max' : 'min'}`
+    }
+  }
+  return contact ?? 'overlap'
+}
+
+// Integer fixtures put every face endpoint on the grid, so brute force can check the global minimum independently.
+function oracleTranslation(sources: Box[], targets: Box[]) {
+  const pairs = sources.flatMap((source) => targets.map((target) => ({ source, target, before: oracleRelation(source, target) })))
+  for (let distance = 1; distance <= 500; distance++) {
+    for (const axis of directions) for (const delta of [-distance, distance]) {
+      let face = false
+      let safe = true
+      for (const { source, target, before } of pairs) {
+        const after = oracleRelation(source, target, axis, delta)
+        if (after === 'overlap' || (before === 'touch' && after === 'gap')
+          || (before.includes('-') && before !== after)) {
+          safe = false
+          break
+        }
+        if (after === `${axis}-min` || after === `${axis}-max`) face = true
+      }
+      if (safe && face) return { ...at(0, 0, 0), [axis]: delta }
+    }
+  }
+}
+
+function boxBoard(id: string, { min, max }: Box, offset: Position = at(0, 0, 0)) {
+  return board(id, at((min.x + max.x) / 2 - offset.x, (min.y + max.y) / 2 - offset.y, (min.z + max.z) / 2 - offset.z),
+    max.x - min.x, max.y - min.y, max.z - min.z)
+}
 
 describe('findSafeCorrection', () => {
   it.each([
@@ -56,6 +105,62 @@ describe('findSafeCorrection', () => {
     ])
 
     expect(findSafeCorrection(pickPart('moving'), scene)).toMatchObject({ kind: 'safe', position: at(180, 0, 0) })
+  })
+
+  it.each([{ obstacleX: 465, width: 870 }, { obstacleX: 115, width: 170 }])(
+    'finds the nearest safe face past the blocked first exit (obstacle X $obstacleX)', ({ obstacleX, width }) => {
+      const moving = board('moving', at(0, 0, 0), 100, 1200, 1200)
+      const obstacle = board('obstacle', at(obstacleX, 0, 0), width, 1200, 1200)
+      const blocker = board('blocker', at(-105, 0, 0), 100, 1200, 1200)
+      const selection = pickPart('moving')
+      for (const targets of [[obstacle, blocker], [blocker, obstacle]]) {
+        const result = findSafeCorrection(selection, project([moving, ...targets]))
+
+        expect(result).toMatchObject({ kind: 'safe', position: at(-205, 0, 0) })
+        if (result.kind !== 'safe') continue
+        expect(analyzePlacement(result.project, selection)).toMatchObject([
+          { target: { selection: pickPart('blocker') }, relation: { kind: 'contact', contact: { axis: 'x' } } },
+        ])
+      }
+    },
+  )
+
+  it('matches an integer-grid oracle for blocked exits and seeded scenes with simultaneous overlaps', () => {
+    const moving = centeredBox(0, 0, 0, 100, 120, 140)
+    const ownerPosition = at(173, -47, 89)
+    const cases: { sources: Box[]; targets: Box[] }[] = []
+    for (const width of [100, 170, 870]) for (const blockerX of [-190, -105, -80]) for (const blockerY of [-70, 0, 70]) {
+      cases.push({
+        sources: [centeredBox(0, 0, 0, 100, 1200, 1200)],
+        targets: [centeredBox(30 + width / 2, 0, 0, width, 1200, 1200), centeredBox(blockerX, blockerY, 0, 100, 1200, 1200)],
+      })
+    }
+    let seed = 1066491
+    const random = (limit: number) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      return Math.floor(seed / 2 ** 32 * limit)
+    }
+    for (let index = 0; index < 96; index++) {
+      cases.push({
+        sources: index % 3 === 2 ? [moving, centeredBox(-50, 90, 35, 180, 60, 130)] : [moving],
+        targets: [
+          centeredBox(30, 0, 0, 60 + 2 * random(100), 60 + 2 * random(200), 60 + 2 * random(200)),
+          centeredBox(-30, 0, 0, 60 + 2 * random(100), 60 + 2 * random(200), 60 + 2 * random(200)),
+          centeredBox(random(370) - 185, random(370) - 185, random(370) - 185, 120, 100, 80),
+        ],
+      })
+    }
+
+    for (const [index, { sources, targets }] of cases.entries()) {
+      const selection = sources.length > 1 ? pickUnit('owner') : index % 2 === 0 ? pickPart('moving-0', 'owner') : pickPart('moving-0')
+      const selected = sources.map((source, i) => boxBoard(`moving-${i}`, source, selection.unitId ? ownerPosition : undefined))
+      const obstacles = targets.map((target, i) => boxBoard(`obstacle-${i}`, target))
+      const scene = selection.unitId ? project(obstacles, [unit('owner', ownerPosition, selected)]) : project([...selected, ...obstacles])
+      const expected = oracleTranslation(sources, targets)
+      const actual = findSafeCorrection(selection, scene)
+
+      expect(actual.kind === 'safe' ? actual.delta : undefined, `oracle case ${index}`).toEqual(expected)
+    }
   })
 
   it.each([

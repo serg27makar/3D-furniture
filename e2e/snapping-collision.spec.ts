@@ -163,6 +163,52 @@ test('keeps the released transform and leaves the editor usable when correction 
   await expect(x).toHaveValue('0')
 })
 
+test('keeps a held correction press tied to its warning when the focused property commits on blur', async ({ page }) => {
+  const first = board('A', at(0, 300, 0), 100, 60, 200)
+  const stopA = board('Stop A', at(150, 300, 0), 100, 100, 200)
+  const second = board('B', at(0, 600, 0), 100, 60, 200)
+  const stopB = board('Stop B', at(163, 600, 0), 100, 100, 200)
+  const viewport = await openProject(page, project([first, stopA, second, stopB]))
+  for (const part of [first, second]) {
+    await selectBoard(page, part.name)
+    const y = part.localPosition.y / 1000
+    await viewport.move(0.26, y, 0)
+    await page.mouse.down()
+    await viewport.move(0.34, y, 0)
+    await page.mouse.up()
+  }
+
+  const snapshot = () => page.evaluate(async (moduleUrl) => {
+    const { project, history, collisionSelections } = (await import(moduleUrl) as typeof import('../src/editor/store')).useEditorStore.getState()
+    return {
+      x: project.looseParts.map((part) => part.localPosition.x),
+      undoEntries: history.undoStack.length,
+      warnings: collisionSelections.map((entry) => entry.type === 'part' && entry.partId),
+    }
+  }, '/src/editor/store.ts')
+  const action = page.getByRole('button', { name: 'Виправити автоматично' })
+  const status = page.getByRole('status')
+  await expect(status).toHaveText('Перетин 17 мм')
+  expect(await snapshot()).toEqual({ x: [80, 150, 80, 163], undoEntries: 2, warnings: ['B', 'A'] })
+
+  await selectBoard(page, stopB.name)
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
+  await page.getByLabel('X, мм', { exact: true }).fill('400')
+  const box = (await action.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await expect(status).toHaveText('Перетин 30 мм')
+  expect(await snapshot()).toEqual({ x: [80, 150, 80, 400], undoEntries: 3, warnings: ['A'] })
+  await page.mouse.up()
+
+  await expect(status).toContainText('Цей перетин уже не актуальний')
+  expect(await snapshot()).toEqual({ x: [80, 150, 80, 400], undoEntries: 3, warnings: ['A'] })
+  await action.press('Space')
+  await expect(status).toHaveText('Положення виправлено')
+  expect(await snapshot()).toEqual({ x: [50, 150, 80, 400], undoEntries: 4, warnings: [] })
+})
+
 test('outlines the captured stop while the moving board still touches a larger support', async ({ page }) => {
   const moving = board('Sliding board', at(0, 450, 0), 200, 100, 200)
   const support = board('Wide support', at(0, 350, 0), 1000, 100, 300)

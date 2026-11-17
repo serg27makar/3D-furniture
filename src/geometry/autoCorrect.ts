@@ -1,7 +1,7 @@
 import { getFinishedPartBounds } from '../domain/edgeBanding'
 import { movePart, moveUnit } from '../domain/transforms'
-import type { FurnitureProjectV2, Position, Selection } from '../domain/types'
-import { axes } from './aabb'
+import type { Axis, FurnitureProjectV2, Position, Selection } from '../domain/types'
+import { axes, getPlacementGeometry, hasBroadPhaseOverlap, signedOverlap, type Aabb } from './aabb'
 import { analyzePlacement, type PlacementRelation } from './relations'
 
 const origin: Position = { x: 0, y: 0, z: 0 }
@@ -25,6 +25,48 @@ function pairKey({ moving, target }: PlacementRelation): string {
   return JSON.stringify([moving.selection.unitId, moving.selection.partId, target.selection.unitId, target.selection.partId])
 }
 
+interface Candidate {
+  axis: Axis
+  coordinate: number
+  movement: number
+  targetId: string
+  sourceId: string
+}
+
+const compareId = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
+
+function findCandidates(
+  { moving, targets }: ReturnType<typeof getPlacementGeometry>,
+  partOffsets: ReadonlyMap<string, Aabb>, start: Position, fixedPosition: Position,
+): Candidate[] {
+  if (!moving) return []
+  const candidates: Candidate[] = []
+  for (const group of targets) {
+    if (!hasBroadPhaseOverlap(moving.bounds, group.bounds, maxDistance)) continue
+    for (const source of moving.parts) for (const target of group.parts) {
+      const sourceId = source.selection.partId
+      const targetId = target.selection.partId
+      const offset = partOffsets.get(sourceId)!
+      for (const axis of axes) {
+        if (!axes.every((other) => other === axis || signedOverlap(source.bounds, target.bounds, other) > 0)) continue
+        // Each opposing face bounds the interval where this pair interferes along the active axis.
+        // Compute both endpoints directly in the domain command's coordinate space.
+        const min = (target.bounds.min[axis] - fixedPosition[axis]) - offset.max[axis]
+        const max = (target.bounds.max[axis] - fixedPosition[axis]) - offset.min[axis]
+        for (const coordinate of [min, max]) {
+          const movement = coordinate - start[axis]
+          if (movement !== 0 && Math.abs(movement) <= maxDistance) {
+            candidates.push({ axis, coordinate, movement, targetId, sourceId })
+          }
+        }
+      }
+    }
+  }
+  return candidates.sort((a, b) => Math.abs(a.movement) - Math.abs(b.movement)
+    || axes.indexOf(a.axis) - axes.indexOf(b.axis) || Math.sign(a.movement) - Math.sign(b.movement)
+    || compareId(a.targetId, b.targetId) || compareId(a.sourceId, b.sourceId))
+}
+
 export function findSafeCorrection(selection: Selection, project: FurnitureProjectV2): CorrectionResult {
   if (!selection) return { kind: 'unavailable', reason: 'no-interference' }
   const owner = project.units.find(({ id }) => id === selection.unitId)
@@ -34,33 +76,17 @@ export function findSafeCorrection(selection: Selection, project: FurnitureProje
 
   const before = checkPlacement(project, selection)
   if (!before) return { kind: 'unavailable', reason: 'invalid-geometry' }
-  const conflicts = before.filter(({ relation }) => relation.kind === 'interference')
-  if (conflicts.length === 0) return { kind: 'unavailable', reason: 'no-interference' }
+  if (!before.some(({ relation }) => relation.kind === 'interference')) return { kind: 'unavailable', reason: 'no-interference' }
 
   const fixedPosition = part ? owner?.position ?? origin : origin
   const partOffsets = new Map((part ? [{ ...part, localPosition: origin }] : owner?.parts ?? [])
     .map((source) => [source.id, getFinishedPartBounds(source)]))
-  const candidates = axes.flatMap((axis) => {
-    let negative = Infinity
-    let positive = -Infinity
-    for (const { moving, target } of conflicts) {
-      const offset = partOffsets.get(moving.selection.partId)!
-      // Solve on the finished face in command coordinates to avoid canceling digits in a world-space delta.
-      negative = Math.min(negative, (target.bounds.min[axis] - fixedPosition[axis]) - offset.max[axis])
-      positive = Math.max(positive, (target.bounds.max[axis] - fixedPosition[axis]) - offset.min[axis])
-    }
-    // The furthest per-pair exit in each direction is the first face that can clear every conflict.
-    return [
-      { axis, coordinate: negative, movement: negative - start[axis], movingSide: 'max' },
-      { axis, coordinate: positive, movement: positive - start[axis], movingSide: 'min' },
-    ] as const
-  }).filter(({ movement, movingSide }) => Math.abs(movement) <= maxDistance && (movingSide === 'max' ? movement < 0 : movement > 0))
-  // Stable ties retain X, Y, Z order and prefer the negative direction within each axis.
-  candidates.sort((a, b) => Math.abs(a.movement) - Math.abs(b.movement))
-
+  const candidates = findCandidates(getPlacementGeometry(project, selection), partOffsets, start, fixedPosition)
   const contacts = before.flatMap((pair) => pair.relation.kind === 'contact' ? [{ key: pairKey(pair), contact: pair.relation.contact }] : [])
-  const conflictKeys = new Set(conflicts.map(pairKey))
-  for (const { axis, coordinate, movement, movingSide } of candidates) {
+  const tested = { x: new Set<number>(), y: new Set<number>(), z: new Set<number>() }
+  for (const { axis, coordinate, movement } of candidates) {
+    if (tested[axis].has(coordinate)) continue
+    tested[axis].add(coordinate)
     const position = { ...start, [axis]: coordinate }
     const moved = selection.type === 'unit' ? moveUnit(project, selection.unitId, position) : movePart(project, selection, position)
     if (moved === project) continue
@@ -74,8 +100,7 @@ export function findSafeCorrection(selection: Selection, project: FurnitureProje
     })
     if (!preservesContacts) continue
 
-    const reachesFace = [...afterContacts].some(([key, contact]) => conflictKeys.has(key)
-      && contact.kind === 'face' && contact.axis === axis && contact.movingSide === movingSide)
+    const reachesFace = [...afterContacts.values()].some((contact) => contact.kind === 'face' && contact.axis === axis)
     if (reachesFace) return { kind: 'safe', position, delta: { ...origin, [axis]: movement }, project: moved }
   }
 
