@@ -13,7 +13,9 @@ html,body,#root{height:100%}.app-shell{height:100dvh;min-height:0;grid-template-
 .object-tree-selection-marker{position:absolute;top:4px;right:3px;width:6px;height:6px;border-radius:50%;background:#efa64b}
 .object-tree-node:hover,.object-tree-toggle:hover{background:#292f37}
 .object-tree .object-tree-node[aria-pressed="true"]{border-color:#8c6539;background:#3a3025;color:#ffd9a7}
-.scene-selection{position:absolute;top:16px;left:16px;display:flex;gap:3px;padding:3px;border:1px solid #3d4551;border-radius:8px;background:#15191e}
+.viewport-toolbar{position:absolute;top:16px;left:16px;right:16px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;pointer-events:none}
+.scene-selection{display:flex;gap:3px;padding:3px;border:1px solid #3d4551;border-radius:8px;background:#15191e;pointer-events:auto}
+.viewport-step{padding:6px 8px;border:1px solid #3d4551;border-radius:8px;background:#15191e;color:#aeb6c0;font-size:12px}
 .scene-selection button{padding:5px 9px;border:0;border-radius:5px;background:transparent;color:#aeb6c0;font-size:13px;cursor:pointer}
 .scene-selection button[aria-pressed="true"]{background:#efa64b;color:#261a0b}
 .unit-actions{display:flex;flex-wrap:wrap;gap:8px}

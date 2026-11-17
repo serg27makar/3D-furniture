@@ -1,0 +1,73 @@
+import { expect, test } from '@playwright/test'
+import { PerspectiveCamera, Vector3 } from 'three'
+
+test('drags a cabinet on an axis and a local part on a plane', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Створити тумбочку' }).click()
+  await page.getByRole('button', { name: 'Створити тумбочку' }).click()
+  const cabinet = page.getByRole('button', { name: 'Тумбочка', exact: true })
+  await cabinet.click()
+  const x = page.getByLabel('X, мм', { exact: true })
+  const y = page.getByLabel('Y, мм', { exact: true })
+  const z = page.getByLabel('Z, мм', { exact: true })
+  await expect(x).toHaveValue('0')
+
+  const canvas = await page.locator('.scene canvas').boundingBox()
+  if (!canvas) throw new Error('The viewport canvas is missing')
+  const camera = new PerspectiveCamera(42, canvas.width / canvas.height, 0.1, 1000)
+  camera.position.set(1.8, 1.4, 2.2)
+  camera.lookAt(0, 0.45, 0)
+  camera.updateMatrixWorld()
+  const movePointer = async (worldX: number, worldY: number, worldZ: number, steps = 1) => {
+    const point = new Vector3(worldX, worldY, worldZ).project(camera)
+    await page.mouse.move(canvas.x + (point.x + 1) * canvas.width / 2,
+      canvas.y + (1 - point.y) * canvas.height / 2, { steps })
+  }
+
+  await movePointer(0.26, 0.45, 0)
+  await page.mouse.down()
+  await movePointer(0.38, 0.45, 0, 6)
+  await expect(x).toHaveValue('120')
+  await page.mouse.up()
+  await expect(cabinet).toHaveAttribute('aria-pressed', 'true')
+  await expect(y).toHaveValue('0')
+  await expect(z).toHaveValue('0')
+  await expect(page.getByLabel('Товщина плити, мм', { exact: true })).toHaveValue('18')
+
+  const shelf = page.getByRole('button', { name: 'Полиця 1', exact: true }).first()
+  await shelf.click()
+  await expect(y).toHaveValue('459')
+  await movePointer(0.12, 0.719, 0.009)
+  await page.mouse.down()
+  await movePointer(0.12, 0.819, 0.009, 6)
+  await expect(y).toHaveValue('559')
+  await page.keyboard.press('Escape')
+  await expect(y).toHaveValue('459')
+  await movePointer(0.12, 0.879, 0.009, 6)
+  await page.mouse.up()
+  await expect(y).toHaveValue('459')
+  await expect(shelf).toHaveAttribute('aria-pressed', 'true')
+
+  await movePointer(0.12, 0.719, 0.009)
+  await page.mouse.down()
+  await movePointer(0.12, 0.819, 0.009, 6)
+  await expect(y).toHaveValue('559')
+  await page.getByRole('button', { name: 'Розмір', exact: true }).press('Enter')
+  await expect(y).toHaveValue('459')
+  await page.mouse.up()
+  await expect(shelf).toHaveAttribute('aria-pressed', 'true')
+
+  await page.keyboard.press('w')
+  await expect(page.getByRole('button', { name: 'Переміщення', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await movePointer(0.2, 0.539, 0.009)
+  await page.mouse.down()
+  await movePointer(0.24, 0.609, 0.009, 6)
+  await page.mouse.up()
+  await expect(x).toHaveValue('40')
+  await expect(y).toHaveValue('529')
+  await expect(z).toHaveValue('9')
+  await expect(shelf).toHaveAttribute('aria-pressed', 'true')
+
+  await cabinet.click()
+  await expect(x).toHaveValue('120')
+})

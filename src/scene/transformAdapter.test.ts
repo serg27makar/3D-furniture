@@ -1,0 +1,144 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { useEditorStore } from '../editor/store'
+import { beginMoveDrag, getMoveTarget, positionFromProxy } from './transformAdapter'
+
+const state = useEditorStore.getState
+
+function selectCabinet() {
+  state().addUnit('cabinet')
+  const [unit] = state().project.units
+  state().moveUnit(unit.id, { x: 1203, y: -10, z: -507 })
+  return state().project.units[0]
+}
+
+function selectedTarget() {
+  return getMoveTarget(state().project, state().selection)!
+}
+
+describe('the Move proxy adapter', () => {
+  beforeEach(() => state().newProject())
+
+  it('projects a translated unit at the center of its cabinet', () => {
+    selectCabinet()
+    expect(selectedTarget()).toMatchObject({
+      position: { x: 1203, y: -10, z: -507 },
+      origin: { x: 1.203, y: 0.44, z: -0.507 },
+    })
+  })
+
+  it('converts scene units and snaps in 10 mm steps from the exact initial position on an axis', () => {
+    selectCabinet()
+    expect(positionFromProxy(selectedTarget(), { x: 1.228, y: 1.3, z: 0 }, 'X'))
+      .toEqual({ x: 1233, y: -10, z: -507 })
+    expect(positionFromProxy(selectedTarget(), { x: 1.178, y: 1.3, z: 0 }, 'X'))
+      .toEqual({ x: 1173, y: -10, z: -507 })
+    expect(positionFromProxy(selectedTarget(), { x: 1.199, y: 1.3, z: 0 }, 'X'))
+      .toEqual({ x: 1203, y: -10, z: -507 })
+  })
+
+  it('projects a part relative to its owner and converts a world plane drag into local millimeters', () => {
+    const unit = selectCabinet()
+    const part = unit.parts.find(({ role }) => role === 'shelf-1')!
+    state().selectPart(part.id, unit.id)
+    const target = selectedTarget()
+    expect(target.origin).toEqual({ x: 1.203, y: 0.449, z: -0.498 })
+    expect(positionFromProxy(target, { x: 1.215, y: 0.7, z: -0.514 }, 'XZ'))
+      .toEqual({ x: 10, y: 459, z: -11 })
+  })
+
+  it('uses world positions for a loose part', () => {
+    state().addBoard()
+    state().updateSelected({ localPosition: { x: -135, y: 410, z: 86 } })
+    const target = selectedTarget()
+    expect(target.origin).toEqual({ x: -0.135, y: 0.41, z: 0.086 })
+    expect(positionFromProxy(target, { x: 0.5, y: 0.42, z: 0.064 }, 'YZ'))
+      .toEqual({ x: -135, y: 420, z: 66 })
+  })
+})
+
+describe('a Move drag', () => {
+  beforeEach(() => state().newProject())
+
+  it('previews many frames and commits a single undo entry on release', () => {
+    const unit = selectCabinet()
+    const before = state().project
+    const orbit = { enabled: true }
+    const drag = beginMoveDrag(selectedTarget(), 'X', orbit)
+    expect(orbit.enabled).toBe(false)
+    const history = state().history
+    drag.preview({ x: 1.225, y: 0.44, z: -0.507 })
+    drag.preview({ x: 1.244, y: 0.44, z: -0.507 })
+    expect(state().project.units[0].position).toEqual({ x: 1243, y: -10, z: -507 })
+    expect(state().project.units[0].parts).toBe(unit.parts)
+    expect(state().history).toBe(history)
+    drag.commit()
+    drag.commit()
+    drag.preview({ x: 2, y: 0, z: 0 })
+    expect(orbit.enabled).toBe(true)
+    expect(state().selection).toEqual({ type: 'unit', unitId: unit.id })
+    expect(state().history.undoStack).toHaveLength(history.undoStack.length + 1)
+    expect(state().project.units[0].position.x).toBe(1243)
+    state().undo()
+    expect(state().project).toBe(before)
+  })
+
+  it('cancels a local part preview, preserving its exact initial geometry and history', () => {
+    const unit = selectCabinet()
+    const part = unit.parts.find(({ role }) => role === 'shelf-1')!
+    state().selectPart(part.id, unit.id)
+    const before = state().project
+    const history = state().history
+    const orbit = { enabled: true }
+    const drag = beginMoveDrag(selectedTarget(), 'YZ', orbit)
+    drag.preview({ x: 2, y: 0.48, z: -0.548 })
+    const moved = state().project.units[0].parts.find(({ id }) => id === part.id)!
+    expect(moved.localPosition).toEqual({ x: 0, y: 489, z: -41 })
+    expect(moved.dimensions).toBe(part.dimensions)
+    expect(state().project.units[0].position).toEqual(unit.position)
+    drag.cancel()
+    drag.preview({ x: 1, y: 1, z: 1 })
+    drag.commit()
+    expect(state().project).toBe(before)
+    expect(state().history).toBe(history)
+    expect(orbit.enabled).toBe(true)
+  })
+
+  it('releases OrbitControls when another preview supersedes the gesture', () => {
+    selectCabinet()
+    const orbit = { enabled: true }
+    const drag = beginMoveDrag(selectedTarget(), 'X', orbit)
+    drag.preview({ x: 1.25, y: 0, z: 0 })
+    const token = state().beginPreview()
+    const replacement = state().preview
+    expect(orbit.enabled).toBe(true)
+    drag.preview({ x: 1.8, y: 0, z: 0 })
+    drag.cancel()
+    expect(state().preview).toBe(replacement)
+    expect(state().project.units[0].position.x).toBe(1203)
+    state().cancelPreview(token)
+  })
+
+  it('uses pointer displacement from the visible proxy when a previous draft is discarded', () => {
+    const unit = selectCabinet()
+    const committed = selectedTarget()
+    const token = state().beginPreview()
+    state().moveUnit(unit.id, { x: 1353, y: -10, z: -507 }, token)
+    const draft = selectedTarget()
+    const drag = beginMoveDrag(committed, 'X', { enabled: true }, { proxyStart: draft.origin })
+    drag.preview({ x: 1.379, y: 0.44, z: -0.507 })
+    expect(state().project.units[0].position.x).toBe(1233)
+    drag.commit()
+  })
+
+  it.each([true, false])('restores the original enabled state (%s) after a rejected frame', (enabled) => {
+    selectCabinet()
+    const before = state().project
+    const orbit = { enabled }
+    const drag = beginMoveDrag(selectedTarget(), 'X', orbit)
+    drag.preview({ x: 1.25, y: 0, z: 0 })
+    drag.preview({ x: Infinity, y: 0, z: 0 })
+    expect(state().preview).toBeNull()
+    expect(state().project).toBe(before)
+    expect(orbit.enabled).toBe(enabled)
+  })
+})

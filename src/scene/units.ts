@@ -4,6 +4,10 @@ export function millimetersToSceneUnits(value: number): number {
   return value / 1000
 }
 
+export function sceneUnitsToMillimeters(value: number): number {
+  return value * 1000
+}
+
 export function toScenePosition({ x, y, z }: Position): [number, number, number] {
   return [millimetersToSceneUnits(x), millimetersToSceneUnits(y), millimetersToSceneUnits(z)]
 }
