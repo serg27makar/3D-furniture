@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { getFinishedPartBounds } from '../domain/edgeBanding'
+import { at, board, pickUnit, project, unit } from '../test/placementFixtures'
 import { useEditorStore } from './store'
 
 const state = useEditorStore.getState
@@ -11,6 +12,37 @@ function addCabinet() {
 
 describe('editor history', () => {
   beforeEach(() => state().newProject())
+
+  it('records one exact correction of a released unit without editing its parts', () => {
+    const child = board('child', at(25, 0, 0), 100, 100, 100)
+    const sibling = board('sibling', at(25, 100, 0), 100, 100, 100)
+    const owner = unit('owner', at(1000, 200, -800), [child, sibling])
+    const stop = board('stop', at(1153, 200, -800), 100, 80, 100)
+    state().replaceProject(project([stop], [owner]))
+    state().selectUnit(owner.id)
+    const token = state().beginPreview('move')
+    state().moveUnit(owner.id, at(1080, 200, -800), token)
+    state().commitPreview(token)
+    const before = state().project
+    const warning = state().collisionSelections[0]
+    expect(warning).toEqual(pickUnit(owner.id))
+
+    expect(state().correctCollision).toBeTypeOf('function')
+    expect(state().correctCollision(warning)).toMatchObject({ kind: 'safe' })
+
+    const after = state().project
+    expect(after.units[0].position).toEqual(at(1028, 200, -800))
+    expect(after.units[0].parts).toBe(before.units[0].parts)
+    expect(after.looseParts).toBe(before.looseParts)
+    expect(state().collisionSelections).toEqual([])
+    expect(state().history.undoStack).toHaveLength(2)
+    state().undo()
+    expect(state().project).toBe(before)
+    expect(state().collisionSelections).toEqual([warning])
+    state().redo()
+    expect(state().project).toBe(after)
+    expect(state().collisionSelections).toEqual([])
+  })
 
   it('coalesces multiple move frames into one exact undo and redo entry', () => {
     const cabinet = addCabinet()

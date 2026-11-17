@@ -117,6 +117,52 @@ test('places a loose board in an empty cabinet compartment without a collision w
   await expect(page.getByText(/Перетин .* мм/)).toBeHidden()
 })
 
+test('corrects the released interference on request and undoes and redoes the exact placement', async ({ page }) => {
+  const moving = board('Moving panel', at(0, 450, 0), 200, 60, 200)
+  const target = board('Target panel', at(303, 450, 0), 100, 100, 200)
+  const viewport = await openProject(page, project([moving, target]))
+  await selectBoard(page, moving.name)
+  await viewport.move(0.26, 0.45, 0)
+  await page.mouse.down()
+  await viewport.move(0.47, 0.45, 0)
+  await page.mouse.up()
+
+  const x = page.getByLabel('X, мм', { exact: true })
+  const action = page.getByRole('button', { name: 'Виправити автоматично' })
+  await expect(x).toHaveValue('210')
+  await expect(action).toBeVisible()
+  await action.click()
+  await expect(x).toHaveValue('153')
+  await expect(page.getByRole('status').filter({ hasText: 'Положення виправлено' })).toBeVisible()
+  await expect(page.getByText(/Перетин .* мм/)).toBeHidden()
+
+  await page.getByRole('button', { name: 'Скасувати', exact: true }).click()
+  await expect(x).toHaveValue('210')
+  await expect(action).toBeVisible()
+  await page.getByRole('button', { name: 'Повторити', exact: true }).click()
+  await expect(x).toHaveValue('153')
+  await expect(action).toBeHidden()
+})
+
+test('keeps the released transform and leaves the editor usable when correction is unavailable', async ({ page }) => {
+  const moving = board('Moving panel', at(0, 450, 0), 200, 60, 200)
+  const target = board('Blocking panel', at(300, 450, 0), 1400, 1200, 1200)
+  const viewport = await openProject(page, project([moving, target]))
+  await selectBoard(page, moving.name)
+  await viewport.move(0.26, 0.45, 0)
+  await page.mouse.down()
+  await viewport.move(0.56, 0.45, 0)
+  await page.mouse.up()
+
+  const x = page.getByLabel('X, мм', { exact: true })
+  await expect(x).toHaveValue('300')
+  await page.getByRole('button', { name: 'Виправити автоматично' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Безпечне автоматичне положення не знайдено' })).toBeVisible()
+  await expect(x).toHaveValue('300')
+  await page.getByRole('button', { name: 'Скасувати', exact: true }).click()
+  await expect(x).toHaveValue('0')
+})
+
 test('outlines the captured stop while the moving board still touches a larger support', async ({ page }) => {
   const moving = board('Sliding board', at(0, 450, 0), 200, 100, 200)
   const support = board('Wide support', at(0, 350, 0), 1000, 100, 300)

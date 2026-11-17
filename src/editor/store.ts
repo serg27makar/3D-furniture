@@ -5,6 +5,7 @@ import { movePart, moveUnit, resizePartFace, resizeUnit, resizeUnitFace, type Pa
 import type { FurnitureProject, FurnitureProjectV2, FurnitureUnit, PartV2, Position, Selection } from '../domain/types'
 import { addUnit, duplicateUnit, projectEntityIds, removeUnit, reserveId } from '../domain/units'
 import { isFinitePosition, validateDimensions } from '../domain/validation'
+import { findSafeCorrection, type CorrectionResult } from '../geometry/autoCorrect'
 import { analyzePlacement } from '../geometry/relations'
 import type { FaceCandidate } from '../geometry/snapping'
 import { createBoard, defaultMaterial, materials } from './factories'
@@ -12,6 +13,8 @@ import { emptyHistory, recordChange, redo, undo, type DocumentSnapshot, type His
 
 export type PreviewToken = symbol
 export type PointerTransform = 'move' | 'resize'
+type CollisionCorrectionResult = CorrectionResult
+  | { kind: 'unavailable'; reason: 'stale-warning' | 'preview-active' }
 
 interface EditorState extends DocumentSnapshot {
   error: string | null
@@ -26,6 +29,7 @@ interface EditorState extends DocumentSnapshot {
   cancelPreview: (token: PreviewToken) => void
   undo: () => void
   redo: () => void
+  correctCollision: (warning: NonNullable<Selection>) => CollisionCorrectionResult
   loadCabinet: (params?: CabinetParams) => void
   addUnit: (templateId: string, params?: Record<string, number>) => void
   removeUnit: (unitId: string) => void
@@ -227,6 +231,21 @@ export const useEditorStore = create<EditorState>((set, get) => {
       : state),
     undo: () => navigateHistory(undo),
     redo: () => navigateHistory(redo),
+    correctCollision: (warning) => {
+      const state = get()
+      if (state.preview) return { kind: 'unavailable', reason: 'preview-active' }
+      // A stale click must never apply to another selection that has taken the notice's place.
+      if (warning !== state.collisionSelections[0]) return { kind: 'unavailable', reason: 'stale-warning' }
+
+      const result = findSafeCorrection(warning, state.project)
+      if (result.kind === 'safe') {
+        const accepted = perform(() => ({ project: result.project }), 'Не вдалося виправити положення')
+        if (!accepted) return { kind: 'unavailable', reason: 'no-safe-position' }
+      } else if (result.reason === 'no-interference') {
+        set({ collisionSelections: unresolvedCollisions(state.project, state.collisionSelections) })
+      }
+      return result
+    },
     loadCabinet: (params) => appendUnit(
       (project) => addUnit(project, 'cabinet', params && { ...params }),
       // Retain shelf-first selection for legacy loadCabinet callers.

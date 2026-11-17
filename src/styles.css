@@ -18,7 +18,10 @@ html,body,#root{height:100%}.app-shell{height:100dvh;min-height:0;grid-template-
 .viewport-step{align-self:center;padding:5px 8px;color:#aeb6c0;font-size:12px;white-space:nowrap}
 .snap-feedback-label,.collision-notice{padding:6px 9px;border:1px solid currentColor;border-radius:7px;background:#15191e;font-size:12px;font-weight:650;white-space:nowrap;pointer-events:none}
 .snap-feedback-label{transform:translateY(-22px)}
-.collision-notice{position:absolute;right:16px;bottom:54px;z-index:2}
+.collision-notice{position:absolute;right:16px;bottom:54px;z-index:2;max-width:calc(100% - 32px);display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-color:#434b57;white-space:normal}
+.collision-notice-status{display:grid;gap:4px}
+.collision-notice .button{padding:5px 8px;pointer-events:auto}
+.collision-notice .button:focus-visible{outline:2px solid #efa64b;outline-offset:2px}
 .scene-selection button{padding:5px 9px;border:0;border-radius:5px;background:transparent;color:#aeb6c0;font-size:13px;cursor:pointer}
 .scene-selection button[aria-pressed="true"]{background:#efa64b;color:#261a0b}
 .viewport-toolbar{z-index:2}
