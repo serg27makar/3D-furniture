@@ -1,0 +1,142 @@
+import { expect, test, type Page } from '@playwright/test'
+import { PerspectiveCamera, Vector3 } from 'three'
+import { addUnit } from '../src/domain/units'
+import { at, board, project } from '../src/test/placementFixtures'
+
+async function openProject(page: Page, scene: ReturnType<typeof project>) {
+  await page.goto('/')
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'placement.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(scene)),
+  })
+  const canvas = page.locator('.scene canvas')
+  await expect.poll(() => canvas.evaluate((element) => {
+    const scene = element.closest('.scene')!
+    return element.clientWidth === scene.clientWidth && element.clientHeight === scene.clientHeight
+  })).toBe(true)
+  const bounds = (await canvas.boundingBox())!
+  const camera = new PerspectiveCamera(42, bounds.width / bounds.height, 0.1, 1000)
+  camera.position.set(1.8, 1.4, 2.2)
+  camera.lookAt(0, 0.45, 0)
+  camera.updateMatrixWorld()
+  const toScreen = (x: number, y: number, z: number) => {
+    const point = new Vector3(x, y, z).project(camera)
+    return { x: bounds.x + (point.x + 1) * bounds.width / 2, y: bounds.y + (1 - point.y) * bounds.height / 2 }
+  }
+  return {
+    move: async (x: number, y: number, z: number, steps = 5) => {
+      const point = toScreen(x, y, z)
+      await page.mouse.move(point.x, point.y, { steps })
+    },
+    painted: async (color: [number, number, number], x: number, y: number, z: number, radius: number) => {
+      const center = toScreen(x, y, z)
+      const image = await page.screenshot({
+        clip: { x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius },
+      })
+      return page.evaluate(async ({ png, color }) => {
+        const image = new Image()
+        image.src = `data:image/png;base64,${png}`
+        await image.decode()
+        const canvas = document.createElement('canvas')
+        canvas.width = image.width
+        canvas.height = image.height
+        const context = canvas.getContext('2d')!
+        context.drawImage(image, 0, 0)
+        const { data } = context.getImageData(0, 0, canvas.width, canvas.height)
+        let count = 0
+        for (let i = 0; i < data.length; i += 4) {
+          if (color.every((channel, index) => Math.abs(data[i + index] - channel) < 12)) count += 1
+        }
+        return count
+      }, { png: image.toString('base64'), color })
+    },
+  }
+}
+
+function selectBoard(page: Page, name: string) {
+  return page.getByRole('region', { name: 'Об’єкти проєкту' }).getByRole('button', { name, exact: true }).click()
+}
+
+test('shows a real face capture, grid near miss and committed interference under the pointer', async ({ page }) => {
+  const moving = board('Moving panel', at(0, 450, 0), 200, 60, 200)
+  const target = board('Target panel', at(303, 450, 0), 100, 100, 200)
+  const viewport = await openProject(page, project([moving, target]))
+  await selectBoard(page, moving.name)
+  const x = page.getByLabel('X, мм', { exact: true })
+  const snap = page.getByRole('button', { name: 'Прив’язка граней' })
+  await viewport.move(0.26, 0.45, 0)
+  await page.mouse.down()
+  await viewport.move(0.39, 0.45, 0)
+  await expect(x).toHaveValue('130')
+  await expect(page.getByText('Впритул', { exact: true })).toBeHidden()
+  await viewport.move(0.405, 0.45, 0)
+  await expect(x).toHaveValue('153')
+  await expect(page.getByText('Впритул', { exact: true })).toBeVisible()
+  await expect.poll(() => viewport.painted([103, 230, 165], 0.253, 0.48, 0.085, 8)).toBeGreaterThan(0)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(x).toHaveValue('0')
+  await expect(page.getByText('Впритул', { exact: true })).toBeHidden()
+
+  await expect(snap).toHaveAttribute('aria-pressed', 'true')
+  await snap.press('Space')
+  await expect(snap).toHaveAttribute('aria-pressed', 'false')
+  await viewport.move(0.26, 0.45, 0)
+  await page.mouse.down()
+  await viewport.move(0.403, 0.45, 0)
+  await expect(x).toHaveValue('140')
+  await expect(page.getByText('Зазор 13 мм', { exact: true })).toBeVisible()
+  await expect.poll(() => viewport.painted([244, 211, 94], 0.247, 0.45, 0, 4)).toBeGreaterThan(0)
+
+  await viewport.move(0.47, 0.45, 0)
+  await expect(x).toHaveValue('210')
+  await expect(page.getByText('Перетин 57 мм', { exact: true })).toBeVisible()
+  await expect.poll(() => viewport.painted([255, 94, 116], 0.31, 0.48, 0.085, 9)).toBeGreaterThan(0)
+  await page.mouse.up()
+  await expect(page.getByRole('status').filter({ hasText: 'Перетин 57 мм' })).toBeVisible()
+  await expect.poll(() => viewport.painted([255, 94, 116], 0.31, 0.48, 0.085, 9)).toBeGreaterThan(0)
+  await selectBoard(page, target.name)
+  await expect(page.getByRole('status').filter({ hasText: 'Перетин 57 мм' })).toBeVisible()
+  await page.getByRole('button', { name: 'Скасувати', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Перетин' })).toBeHidden()
+  await expect(x).toHaveValue('0')
+})
+
+test('places a loose board in an empty cabinet compartment without a collision warning', async ({ page }) => {
+  const loose = board('Compartment board', at(0, 200, 0), 100, 40, 100)
+  const viewport = await openProject(page, addUnit(project([loose]), 'cabinet'))
+  await selectBoard(page, loose.name)
+  await viewport.move(0.26, 0.2, 0)
+  await page.mouse.down()
+  await viewport.move(0.39, 0.2, 0)
+  const x = page.getByLabel('X, мм', { exact: true })
+  await expect(x).toHaveValue('130')
+  await expect(page.getByText(/Перетин .* мм/)).toBeHidden()
+  await page.mouse.up()
+  await expect(x).toHaveValue('130')
+  await expect(page.getByText(/Перетин .* мм/)).toBeHidden()
+})
+
+test('retains an off-grid face resize and its contact when the pointer overshoots', async ({ page }) => {
+  const moving = board('Moving panel', at(0, 450, 0), 200, 60, 200)
+  const target = board('Target panel', at(303, 450, 0), 100, 100, 200)
+  const viewport = await openProject(page, project([moving, target]))
+  await selectBoard(page, moving.name)
+  await page.getByRole('button', { name: 'Розмір', exact: true }).click()
+  const grip = page.getByRole('button', { name: 'Грань +X', exact: true })
+  const width = page.getByLabel('Ширина, мм', { exact: true })
+  const contact = page.getByText('Впритул', { exact: true })
+  await expect(grip).toBeVisible()
+  await viewport.move(0.14, 0.45, 0)
+  await page.mouse.down()
+  await viewport.move(0.282, 0.45, 0)
+  await expect(width).toHaveValue('353')
+  await expect(contact).toBeVisible()
+  await viewport.move(-0.08, 0.45, 0, 1)
+  await expect(width).toHaveValue('353')
+  await expect(contact).toBeVisible()
+  await page.mouse.up()
+  await expect(width).toHaveValue('353')
+  await expect(contact).toBeHidden()
+  await page.getByRole('button', { name: 'Скасувати', exact: true }).click()
+  await expect(width).toHaveValue('200')
+})

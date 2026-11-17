@@ -1,0 +1,32 @@
+import { act, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { expect, it } from 'vitest'
+import { at, board, project } from '../../test/placementFixtures'
+import { beginMoveDrag, getMoveTarget } from '../../scene/transformAdapter'
+import { useCommittedCollision } from '../../scene/useCommittedCollision'
+import { useEditorStore } from '../store'
+import { CollisionNotice } from './CollisionNotice'
+
+const state = useEditorStore.getState
+
+function Notice() {
+  return <CollisionNotice collision={useCommittedCollision()} />
+}
+
+it('keeps a committed overlap visible without taking focus and clears the warning on undo', async () => {
+  state().replaceProject(project([board('moving', at(0, 25, 50), 100, 50, 100), board('target', at(150, 25, 50), 100, 50, 100)]))
+  state().selectPart('moving')
+  render(<><button type="button" onClick={() => state().selectPart('target')}>Вибрати іншу деталь</button><Notice /></>)
+  const target = getMoveTarget(state().project, state().selection)!
+  const drag = beginMoveDrag(target, 'X', null)
+  act(() => drag.preview({ ...target.origin, x: 0.08 }))
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  act(() => drag.commit())
+  expect(screen.getByRole('status')).toHaveTextContent('Перетин 30 мм')
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Вибрати іншу деталь' }))
+  expect(state().selection).toMatchObject({ partId: 'target' })
+  expect(screen.getByRole('status')).toHaveTextContent('Перетин 30 мм')
+  act(() => state().undo())
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
+})

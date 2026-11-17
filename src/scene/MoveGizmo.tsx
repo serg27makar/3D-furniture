@@ -3,7 +3,7 @@ import { TransformControls } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
 import type { Group } from 'three'
 import { useEditorStore } from '../editor/store'
-import { beginMoveDrag, getMoveTarget } from './transformAdapter'
+import { beginMoveDrag, getMoveTarget, isMoveHandle } from './transformAdapter'
 
 interface MoveGizmoProps {
   proxy: Group
@@ -116,16 +116,15 @@ export function MoveGizmo({ proxy, enabled, orbit }: MoveGizmoProps) {
     }
   }, [canvas, enabled])
 
-  const start = () => {
+  const start = (handle: unknown) => {
     const pointer = pending.current
-    if (!pointer || !pointer.event.isPrimary || pointer.event.button !== primaryButton || drag.current) return
+    if (!isMoveHandle(handle) || !pointer || !pointer.event.isPrimary || pointer.event.button !== primaryButton || drag.current) return
     const { project, selection, preview } = useEditorStore.getState()
     const target = getMoveTarget(preview?.project ?? project, selection)
     if (!target) return
 
     pointer.event.preventDefault()
-    // TransformControls constrains the raw position to the picked axis or plane.
-    const session = beginMoveDrag(target, 'XYZ', orbit.current, {
+    const session = beginMoveDrag(target, handle, orbit.current, {
       proxyStart: proxy.position.clone(),
       onEnd: (committed) => {
         const active = drag.current
@@ -166,17 +165,20 @@ function MoveControls({ canvas, proxy, disconnectRef, onStart, onPreview }: {
   canvas: HTMLCanvasElement
   proxy: Group
   disconnectRef: RefObject<(() => void) | null>
-  onStart: () => void
+  onStart: (handle: unknown) => void
   onPreview: () => void
 }) {
   // Drei connects its control during render. Use an isolated document so a discarded StrictMode render
   // cannot add native listeners to the live viewport or its document.
   const [stagingElement] = useState(() => canvas.ownerDocument.implementation.createHTMLDocument().createElement('div'))
+  const controlRef = useRef<ComponentRef<typeof TransformControls> | null>(null)
   const connect = useCallback((control: ComponentRef<typeof TransformControls> | null) => {
+    controlRef.current = control
     if (!control) return
     control.connect(canvas)
     const dispose = () => {
       if (disconnectRef.current !== dispose) return
+      controlRef.current = null
       disconnectRef.current = null
       control.dispose()
     }
@@ -185,5 +187,9 @@ function MoveControls({ canvas, proxy, disconnectRef, onStart, onPreview }: {
   }, [canvas, disconnectRef])
 
   return <TransformControls ref={connect} domElement={stagingElement} object={proxy} mode="translate" space="world"
-    onMouseDown={onStart} onObjectChange={onPreview} />
+    onMouseDown={() => {
+      // three-stdlib exposes its picked axis at runtime, though its declarations mark it private.
+      if (controlRef.current) onStart(Reflect.get(controlRef.current, 'axis'))
+    }}
+    onObjectChange={onPreview} />
 }

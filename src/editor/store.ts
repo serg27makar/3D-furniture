@@ -5,6 +5,8 @@ import { movePart, moveUnit, resizePartFace, resizeUnit, resizeUnitFace, type Pa
 import type { FurnitureProject, FurnitureProjectV2, FurnitureUnit, PartV2, Position, Selection } from '../domain/types'
 import { addUnit, duplicateUnit, projectEntityIds, removeUnit, reserveId } from '../domain/units'
 import { isFinitePosition, validateDimensions } from '../domain/validation'
+import { analyzePlacement } from '../geometry/relations'
+import type { FaceCandidate } from '../geometry/snapping'
 import { createBoard, defaultMaterial, materials } from './factories'
 import { emptyHistory, recordChange, redo, undo, type DocumentSnapshot, type History } from './history'
 
@@ -16,7 +18,10 @@ interface EditorState extends DocumentSnapshot {
   documentRevision: number
   discardNumericDrafts: () => void
   history: History
-  preview: (DocumentSnapshot & { token: PreviewToken; pointerTransform?: PointerTransform }) | null
+  faceSnap: boolean
+  setFaceSnap: (enabled: boolean) => void
+  collisionSelection: Selection
+  preview: (DocumentSnapshot & { token: PreviewToken; pointerTransform?: PointerTransform; snap?: FaceCandidate }) | null
   beginPreview: (pointerTransform?: PointerTransform) => PreviewToken
   commitPreview: (token: PreviewToken) => void
   cancelPreview: (token: PreviewToken) => void
@@ -26,10 +31,10 @@ interface EditorState extends DocumentSnapshot {
   addUnit: (templateId: string, params?: Record<string, number>) => void
   removeUnit: (unitId: string) => void
   duplicateUnit: (unitId: string) => void
-  moveUnit: (unitId: string, position: Position, token?: PreviewToken) => boolean
-  movePart: (selection: PartSelection, position: Position, token?: PreviewToken) => boolean
-  resizePartFace: (selection: PartSelection, face: PartFace, delta: number, token?: PreviewToken) => boolean
-  resizeUnitFace: (unitId: string, face: PartFace, delta: number, token?: PreviewToken) => boolean
+  moveUnit: (unitId: string, position: Position, token?: PreviewToken, snap?: FaceCandidate) => boolean
+  movePart: (selection: PartSelection, position: Position, token?: PreviewToken, snap?: FaceCandidate) => boolean
+  resizePartFace: (selection: PartSelection, face: PartFace, delta: number, token?: PreviewToken, snap?: FaceCandidate) => boolean
+  resizeUnitFace: (unitId: string, face: PartFace, delta: number, token?: PreviewToken, snap?: FaceCandidate) => boolean
   resizeUnit: (unitId: string, params: Record<string, number>, token?: PreviewToken) => void
   newProject: () => void
   addBoard: () => void
@@ -92,6 +97,7 @@ function resetDocument(state: EditorState, project: FurnitureProjectV2): Partial
     documentRevision: state.documentRevision + 1,
     history: emptyHistory,
     preview: null,
+    collisionSelection: null,
   }
 }
 
@@ -100,6 +106,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
     command: (state: EditorState) => Partial<DocumentSnapshot>,
     errorMessage: string,
     token?: PreviewToken,
+    snap?: FaceCandidate,
   ) => {
     let accepted = false
     set((state) => {
@@ -111,7 +118,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
         const project = update.project ?? before.project
         if (token !== undefined) {
           accepted = true
-          return { project, error: null }
+          const preview = state.preview
+          return { project, error: null, preview: preview?.pointerTransform ? { ...preview, snap } : preview }
         }
 
         const selection = update.selection === undefined ? before.selection : update.selection
@@ -167,6 +175,9 @@ export const useEditorStore = create<EditorState>((set, get) => {
     documentRevision: 0,
     discardNumericDrafts: () => set(({ documentRevision }) => ({ documentRevision: documentRevision + 1 })),
     history: emptyHistory,
+    faceSnap: true,
+    setFaceSnap: (faceSnap) => set({ faceSnap }),
+    collisionSelection: null,
     preview: null,
     beginPreview: (pointerTransform) => {
       const token = Symbol()
@@ -182,9 +193,13 @@ export const useEditorStore = create<EditorState>((set, get) => {
     commitPreview: (token) => set((state) => {
       if (!state.preview || state.preview.token !== token) return state
       const history = recordChange(state.history, snapshot(state.preview), snapshot(state))
+      const changed = history !== state.history
+      const hasCollision = changed && state.preview.pointerTransform && state.selection
+        && analyzePlacement(state.project, state.selection).some(({ relation }) => relation.kind === 'interference')
       return {
         history, preview: null,
-        documentRevision: revisionAfterEdit(state, history !== state.history),
+        collisionSelection: hasCollision ? state.selection : state.collisionSelection,
+        documentRevision: revisionAfterEdit(state, changed),
       }
     }),
     cancelPreview: (token) => set((state) => state.preview && state.preview.token === token
@@ -209,21 +224,21 @@ export const useEditorStore = create<EditorState>((set, get) => {
       project: removeUnit(project, unitId),
       selection: selection?.unitId === unitId ? null : selection,
     }), 'Не вдалося видалити меблі'),
-    moveUnit: (unitId, position, token) => perform(
+    moveUnit: (unitId, position, token, snap) => perform(
       ({ project }) => ({ project: moveUnit(project, unitId, position) }),
-      'Не вдалося перемістити меблі', token,
+      'Не вдалося перемістити меблі', token, snap,
     ),
-    movePart: (selection, position, token) => perform(
+    movePart: (selection, position, token, snap) => perform(
       ({ project }) => ({ project: movePart(project, selection, position) }),
-      'Не вдалося перемістити деталь', token,
+      'Не вдалося перемістити деталь', token, snap,
     ),
-    resizePartFace: (selection, face, delta, token) => perform(
+    resizePartFace: (selection, face, delta, token, snap) => perform(
       ({ project }) => ({ project: resizePartFace(project, selection, face, delta) }),
-      'Не вдалося змінити розміри деталі', token,
+      'Не вдалося змінити розміри деталі', token, snap,
     ),
-    resizeUnitFace: (unitId, face, delta, token) => perform(
+    resizeUnitFace: (unitId, face, delta, token, snap) => perform(
       ({ project }) => ({ project: resizeUnitFace(project, unitId, face, delta) }),
-      'Не вдалося змінити габарити', token,
+      'Не вдалося змінити габарити', token, snap,
     ),
     resizeUnit: (unitId, params, token) => perform(
       ({ project }) => ({ project: resizeUnit(project, unitId, params) }),

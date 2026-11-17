@@ -3,9 +3,10 @@ import { getTemplate } from '../domain/templates/registry'
 import type { PartFace } from '../domain/transforms'
 import type { FurnitureProjectV2, Selection } from '../domain/types'
 import { partDimensionLabel, partDimensions } from '../editor/dimensionLabels'
-import { getSelectedPart } from '../editor/store'
-import { beginTransformPreview } from './transformPreview'
-import { snappedMillimeterDelta, toScenePosition } from './units'
+import { getSelectedPart, useEditorStore } from '../editor/store'
+import { snapTransform, type FaceCandidate } from '../geometry/snapping'
+import { beginTransformPreview, sameFaceSnap } from './transformPreview'
+import { sceneUnitsToMillimeters, toScenePosition } from './units'
 
 const axes = ['x', 'y', 'z'] as const
 
@@ -50,13 +51,21 @@ export function beginResizeDrag(
   const { selection } = target
   const session = beginTransformPreview('resize', orbit, onEnd)
   let lastDelta = 0
+  let lastSnap: FaceCandidate | undefined
   return {
     preview(sceneDelta: number) {
-      const delta = snappedMillimeterDelta(sceneDelta)
-      if (delta === lastDelta) return
+      if (!session.active) return
+      const { transform, snap } = snapTransform(session.startProject, selection, {
+        type: 'resize', face, delta: sceneUnitsToMillimeters(sceneDelta),
+      }, { faceSnap: useEditorStore.getState().faceSnap })
+      if (!transform || (transform.delta === lastDelta && sameFaceSnap(lastSnap, snap))) return
+      const { delta } = transform
       if (session.apply((state, token) => selection.type === 'unit'
-        ? state.resizeUnitFace(selection.unitId, face, delta, token)
-        : state.resizePartFace(selection, face, delta, token))) lastDelta = delta
+        ? state.resizeUnitFace(selection.unitId, face, delta, token, snap)
+        : state.resizePartFace(selection, face, delta, token, snap))) {
+        lastDelta = delta
+        lastSnap = snap
+      }
     },
     commit: session.commit,
     cancel: session.cancel,

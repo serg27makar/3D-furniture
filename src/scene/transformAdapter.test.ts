@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import type { Position } from '../domain/types'
 import { useEditorStore } from '../editor/store'
-import { beginMoveDrag, getMoveTarget, positionFromProxy } from './transformAdapter'
+import { analyzePlacement } from '../geometry/relations'
+import { at, board, pickPart, project, unit } from '../test/placementFixtures'
+import { beginMoveDrag, getMoveTarget } from './transformAdapter'
 
 const state = useEditorStore.getState
 
@@ -13,6 +16,19 @@ function selectCabinet() {
 
 function selectedTarget() {
   return getMoveTarget(state().project, state().selection)!
+}
+
+function previewGridPosition(proxy: Position, handle: Parameters<typeof beginMoveDrag>[1]) {
+  const { faceSnap } = state()
+  state().setFaceSnap(false)
+  const drag = beginMoveDrag(selectedTarget(), handle, null)
+  try {
+    drag.preview(proxy)
+    return selectedTarget().position
+  } finally {
+    drag.cancel()
+    state().setFaceSnap(faceSnap)
+  }
 }
 
 describe('the Move proxy adapter', () => {
@@ -28,11 +44,11 @@ describe('the Move proxy adapter', () => {
 
   it('converts scene units and snaps in 10 mm steps from the exact initial position on an axis', () => {
     selectCabinet()
-    expect(positionFromProxy(selectedTarget(), { x: 1.228, y: 1.3, z: 0 }, 'X'))
+    expect(previewGridPosition({ x: 1.228, y: 1.3, z: 0 }, 'X'))
       .toEqual({ x: 1233, y: -10, z: -507 })
-    expect(positionFromProxy(selectedTarget(), { x: 1.178, y: 1.3, z: 0 }, 'X'))
+    expect(previewGridPosition({ x: 1.178, y: 1.3, z: 0 }, 'X'))
       .toEqual({ x: 1173, y: -10, z: -507 })
-    expect(positionFromProxy(selectedTarget(), { x: 1.199, y: 1.3, z: 0 }, 'X'))
+    expect(previewGridPosition({ x: 1.199, y: 1.3, z: 0 }, 'X'))
       .toEqual({ x: 1203, y: -10, z: -507 })
   })
 
@@ -42,7 +58,7 @@ describe('the Move proxy adapter', () => {
     state().selectPart(part.id, unit.id)
     const target = selectedTarget()
     expect(target.origin).toEqual({ x: 1.203, y: 0.449, z: -0.498 })
-    expect(positionFromProxy(target, { x: 1.215, y: 0.7, z: -0.514 }, 'XZ'))
+    expect(previewGridPosition({ x: 1.215, y: 0.7, z: -0.514 }, 'XZ'))
       .toEqual({ x: 10, y: 459, z: -11 })
   })
 
@@ -51,13 +67,46 @@ describe('the Move proxy adapter', () => {
     state().updateSelected({ localPosition: { x: -135, y: 410, z: 86 } })
     const target = selectedTarget()
     expect(target.origin).toEqual({ x: -0.135, y: 0.41, z: 0.086 })
-    expect(positionFromProxy(target, { x: 0.5, y: 0.42, z: 0.064 }, 'YZ'))
+    expect(previewGridPosition({ x: 0.5, y: 0.42, z: 0.064 }, 'YZ'))
       .toEqual({ x: -135, y: 420, z: 66 })
   })
 })
 
 describe('a Move drag', () => {
   beforeEach(() => state().newProject())
+
+  it('uses the authoritative local position for the preview and the one committed contact', () => {
+    const child = board('child', at(4088.3, 25, 50), 20, 50, 100)
+    state().replaceProject(project([board('target', at(5.3, 25, 50), 10, 50, 100)], [unit('u', at(2, 0, 0), [child])]))
+    const selected = pickPart('child', 'u')
+    state().selectPart(selected.partId, selected.unitId)
+    const target = selectedTarget()
+    const drag = beginMoveDrag(target, 'X', null)
+    drag.preview({ ...target.origin, x: target.origin.x - 4.1 })
+    const preview = state().project
+    expect(preview.units[0].parts[0].localPosition.x).toBeCloseTo(-11.7, 12)
+    expect(analyzePlacement(preview, selected)).toMatchObject([{ relation: { kind: 'contact', contact: { kind: 'face' } } }])
+    expect(state().history.undoStack).toHaveLength(0)
+    drag.commit()
+    expect(state().project).toBe(preview)
+    expect(state().history.undoStack).toHaveLength(1)
+  })
+
+  it('keeps grid movement when face capture is disabled for the session', () => {
+    state().replaceProject(project([board('moving', at(10, 25, 50), 20, 50, 100), board('target', at(38, 25, 50), 10, 50, 100)]))
+    state().selectPart('moving')
+    state().setFaceSnap(false)
+    try {
+      const target = selectedTarget()
+      const drag = beginMoveDrag(target, 'X', null)
+      drag.preview({ ...target.origin, x: target.origin.x + 0.011 })
+      expect(state().project.looseParts[0].localPosition.x).toBe(20)
+      expect(state().preview?.snap).toBeUndefined()
+      drag.commit()
+    } finally {
+      state().setFaceSnap(true)
+    }
+  })
 
   it('previews many frames and commits a single undo entry on release', () => {
     const unit = selectCabinet()

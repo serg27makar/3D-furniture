@@ -1,11 +1,33 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { useEditorStore } from '../editor/store'
+import { analyzePlacement } from '../geometry/relations'
+import { at, board, pickPart, project } from '../test/placementFixtures'
 import { beginResizeDrag, getResizeCage } from './resizeAdapter'
 
 const state = useEditorStore.getState
 
 describe('resize cage', () => {
   beforeEach(() => state().newProject())
+
+  it('retains a face-snapped preview and its capture when a later resize is invalid', () => {
+    const selected = pickPart('moving')
+    state().replaceProject(project([board('moving', at(10, 25, 50), 20, 50, 100), board('target', at(48, 25, 50), 10, 50, 100)]))
+    state().selectPart(selected.partId)
+    const orbit = { enabled: true }
+    const drag = beginResizeDrag(getResizeCage(state().project, selected)!, { axis: 'x', side: 'max' }, orbit)!
+    drag.preview(0.013)
+    const valid = state()
+    expect(valid.project.looseParts[0].dimensions.width).toBe(43)
+    expect(valid.preview?.snap).toMatchObject({ kind: 'contact', target: { selection: pickPart('target') } })
+    expect(analyzePlacement(valid.project, selected)).toMatchObject([{ relation: { kind: 'contact' } }])
+    drag.preview(-0.019)
+    expect(state()).toBe(valid)
+    expect(orbit.enabled).toBe(false)
+    drag.commit()
+    expect(state().project).toBe(valid.project)
+    expect(state().history.undoStack).toHaveLength(1)
+    expect(orbit.enabled).toBe(true)
+  })
 
   it('places six handles at the translated finished faces, including asymmetric banding', () => {
     state().addUnit('cabinet')

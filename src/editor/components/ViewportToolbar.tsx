@@ -1,5 +1,7 @@
 import { useEffect } from 'react'
 import { isEditableKeyTarget } from '../keyboard'
+import { useEditorStore } from '../store'
+import { GRID_STEP } from '../../geometry/snapping'
 
 export type TransformMode = 'move' | 'resize'
 type SelectionScope = 'part' | 'unit'
@@ -12,6 +14,8 @@ interface ViewportToolbarProps {
 }
 
 export function ViewportToolbar({ mode, onModeChange, scope, onScopeChange }: ViewportToolbarProps) {
+  const faceSnap = useEditorStore((state) => state.faceSnap)
+  const setFaceSnap = useEditorStore((state) => state.setFaceSnap)
   useEffect(() => {
     const switchMode = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
@@ -37,7 +41,10 @@ export function ViewportToolbar({ mode, onModeChange, scope, onScopeChange }: Vi
         <button type="button" aria-pressed={mode === 'resize'} aria-keyshortcuts="R" title="Розмір (R)"
           onClick={() => onModeChange('resize')}>Розмір</button>
       </div>
-      <span className="viewport-step">Крок 10 мм</span>
+      <div className="scene-selection" role="group" aria-label="Прив’язка">
+        <span className="viewport-step">Крок {GRID_STEP} мм</span>
+        <button type="button" aria-pressed={faceSnap} onClick={() => setFaceSnap(!faceSnap)}>Прив’язка граней</button>
+      </div>
     </div>
   )
 }

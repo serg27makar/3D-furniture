@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
+import { useEditorStore } from '../store'
 import { ViewportToolbar, type TransformMode } from './ViewportToolbar'
 
 function Setup() {
@@ -18,6 +19,23 @@ function Setup() {
 }
 
 describe('ViewportToolbar', () => {
+  it('keeps the keyboard-accessible face snap setting across mode and viewport changes', async () => {
+    const user = userEvent.setup()
+    const toolbar = render(<Setup />)
+    const snap = screen.getByRole('button', { name: 'Прив’язка граней' })
+    expect(snap).toHaveAttribute('aria-pressed', 'true')
+    snap.focus()
+    await user.keyboard(' ')
+    expect(snap).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByText('Крок 10 мм')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Розмір' }))
+    toolbar.unmount()
+    render(<Setup />)
+    const restored = screen.getByRole('button', { name: 'Прив’язка граней' })
+    expect(restored).toHaveAttribute('aria-pressed', 'false')
+    await user.click(restored)
+    expect(useEditorStore.getState().faceSnap).toBe(true)
+  })
   it('switches mode with accessible buttons and returns to Move with W', async () => {
     const user = userEvent.setup()
     render(<Setup />)
