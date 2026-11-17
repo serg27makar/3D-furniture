@@ -48,6 +48,65 @@ describe('editor store edge cases', () => {
     expect(after.error).toBeNull()
   })
 
+  it('uses the other 180 mm cabinet slot when a loose board blocks the lower slot in world space', () => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet', { height: 180 })
+    const [cabinet] = useEditorStore.getState().project.units
+    store.moveUnit(cabinet.id, { x: 1200, y: 50, z: -600 })
+    store.addBoard()
+    store.updateSelected({
+      localPosition: { x: 1200, y: 113, z: -600 },
+      dimensions: { width: 100, height: 10, depth: 100 },
+    })
+    const before = useEditorStore.getState().project
+
+    store.addShelf()
+
+    const after = useEditorStore.getState()
+    expect(after.project.units[0].parts.at(-1)).toMatchObject({ role: 'shelf-2', localPosition: { y: 135 } })
+    expect(after.project.looseParts).toBe(before.looseParts)
+    expect(after.error).toBeNull()
+  })
+
+  it('rejects shelf insertion when a loose board and another unit fill both slots without changing the draft', () => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet', { height: 180 })
+    const project = useEditorStore.getState().project
+    const [cabinet] = project.units
+    const shelf = cabinet.parts.find((part) => part.role === 'shelf-1')!
+    const blocker = {
+      ...shelf,
+      id: 'foreign-obstacle',
+      dimensions: { width: 100, height: 20, depth: 100 },
+      localPosition: { x: 100, y: 175, z: 100 },
+    }
+    store.replaceProject({
+      ...project,
+      units: [
+        { ...cabinet, position: { x: 1200, y: 50, z: -600 } },
+        { ...cabinet, id: 'custom-unit', templateId: 'custom', position: { x: 1100, y: 10, z: -700 }, parts: [blocker] },
+      ],
+    })
+    store.addBoard()
+    store.updateSelected({
+      localPosition: { x: 1200, y: 113, z: -600 },
+      dimensions: { width: 100, height: 20, depth: 100 },
+    })
+    const token = store.beginPreview()
+    store.moveUnit(cabinet.id, { x: 1220, y: 50, z: -600 }, token)
+    const before = useEditorStore.getState()
+
+    store.addShelf()
+
+    const after = useEditorStore.getState()
+    expect(after.project).toBe(before.project)
+    expect(after.selection).toBe(before.selection)
+    expect(after.documentRevision).toBe(before.documentRevision)
+    expect(after.history).toBe(before.history)
+    expect(after.preview).toBe(before.preview)
+    expect(after.error).toMatch(/Недостатньо місця/)
+  })
+
   it('keeps project and selection when the shelf opening is full', () => {
     const store = useEditorStore.getState()
     store.addUnit('cabinet', { height: 108, shelfCount: 3 })

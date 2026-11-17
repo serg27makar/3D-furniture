@@ -35,6 +35,48 @@ describe('App', () => {
     expect(screen.getByRole('spinbutton', { name: 'Висота, мм' })).toHaveValue(18)
   })
 
+  it('saves committed geometry and its filename while a cancellable preview is visible', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: 'Створити тумбочку' }))
+    const store = useEditorStore.getState()
+    const [cabinet] = store.project.units
+    let token!: ReturnType<typeof store.beginPreview>
+    act(() => {
+      token = store.beginPreview()
+      store.moveUnit(cabinet.id, { x: 50, y: 0, z: 0 }, token)
+    })
+    expect(screen.getByRole('spinbutton', { name: 'X, мм' })).toHaveValue(50)
+
+    const createObjectURL = vi.fn<(blob: Blob) => string>().mockReturnValue('blob:project')
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = createObjectURL
+      static revokeObjectURL = vi.fn()
+    })
+    const download = vi.fn()
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      download(this.download)
+    })
+    try {
+      await user.click(screen.getByRole('button', { name: 'Зберегти' }))
+      expect(download).toHaveBeenCalledWith('Новий проєкт.json')
+      const [blob] = createObjectURL.mock.calls[0]
+      const saved = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result))
+        reader.onerror = () => reject(reader.error)
+        reader.readAsText(blob)
+      })
+      expect(JSON.parse(saved)).toEqual(store.project)
+      expect(useEditorStore.getState().project.units[0].position.x).toBe(50)
+      act(() => store.cancelPreview(token))
+      expect(useEditorStore.getState().project).toEqual(JSON.parse(saved))
+    } finally {
+      click.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('adds a board and edits its width in millimeters', async () => {
     const user = userEvent.setup()
     render(<App />)

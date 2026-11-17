@@ -14,12 +14,11 @@ describe('editor history', () => {
   it('coalesces multiple move frames into one exact undo and redo entry', () => {
     const cabinet = addCabinet()
     const before = state().project
-    state().beginPreview()
-    state().moveUnit(cabinet.id, { x: 10, y: 0, z: 0 })
-    state().beginPreview()
-    state().moveUnit(cabinet.id, { x: 20.125, y: -10, z: -30 })
+    const token = state().beginPreview()
+    state().moveUnit(cabinet.id, { x: 10, y: 0, z: 0 }, token)
+    state().moveUnit(cabinet.id, { x: 20.125, y: -10, z: -30 }, token)
     expect(state().project.units[0].position).toEqual({ x: 20.125, y: -10, z: -30 })
-    state().commitPreview()
+    state().commitPreview(token)
     const after = state().project
 
     state().undo()
@@ -39,10 +38,10 @@ describe('editor history', () => {
     const selection = { type: 'part', unitId: cabinet.id, partId: shelf.id } as const
     state().selectPart(shelf.id, cabinet.id)
     const before = state().project
-    state().beginPreview()
-    state().movePart(selection, { x: 0, y: 510, z: 9 })
+    const token = state().beginPreview()
+    state().movePart(selection, { x: 0, y: 510, z: 9 }, token)
     expect(state().project.units[0].parts.find((part) => part.id === shelf.id)?.localPosition.y).toBe(510)
-    state().cancelPreview()
+    state().cancelPreview(token)
 
     expect(state().project).toBe(before)
     expect(state().selection).toEqual(selection)
@@ -57,16 +56,75 @@ describe('editor history', () => {
     const face = { axis: 'x', side: 'min' } as const
     const before = state().project
 
-    state().beginPreview()
-    state().resizePartFace(selection, face, -10)
-    state().resizePartFace(selection, face, -25.5)
-    state().commitPreview()
+    const token = state().beginPreview()
+    state().resizePartFace(selection, face, -10, token)
+    state().resizePartFace(selection, face, -25.5, token)
+    state().commitPreview(token)
     const after = state().project
     expect(after.units[0].parts.find((part) => part.id === shelf.id)).toMatchObject({
       dimensions: { width: 789.5, height: 18, depth: 402 },
       localPosition: { x: -12.75, y: 459, z: 9 },
     })
 
+    state().undo()
+    expect(state().project).toBe(before)
+    state().redo()
+    expect(state().project).toBe(after)
+  })
+
+  it('commits an ordinary material edit independently and ignores later frames from the interrupted resize', () => {
+    const cabinet = addCabinet()
+    const shelf = cabinet.parts.find((part) => part.role === 'shelf-1')!
+    const selection = { type: 'part', unitId: cabinet.id, partId: shelf.id } as const
+    const face = { axis: 'x', side: 'max' } as const
+    state().selectPart(shelf.id, cabinet.id)
+    const before = state().project
+    const token = state().beginPreview()
+    state().resizePartFace(selection, face, 30, token)
+    expect(state().project.units[0].parts.at(-1)?.dimensions.width).toBe(794)
+
+    state().setSelectedMaterial('plywood-18')
+    const edited = state().project
+    expect(edited.units[0].parts.at(-1)).toMatchObject({ dimensions: { width: 764 }, material: { id: 'plywood-18' } })
+    expect(state().preview).toBeNull()
+    state().resizePartFace(selection, face, 40, token)
+    state().commitPreview(token)
+    expect(state().project).toBe(edited)
+    state().undo()
+    expect(state().project).toBe(before)
+  })
+
+  it.each(['cancel', 'commit', 'replace'] as const)('ignores late frames after %s even when the unit ID is reused', (end) => {
+    const cabinet = addCabinet()
+    const token = state().beginPreview()
+    state().moveUnit(cabinet.id, { x: 50, y: 0, z: 0 }, token)
+    if (end === 'cancel') state().cancelPreview(token)
+    else if (end === 'commit') state().commitPreview(token)
+    else {
+      const current = state().project
+      state().replaceProject({ ...current, name: 'Replacement', units: [cabinet] })
+    }
+    const afterEnd = state()
+
+    state().moveUnit(cabinet.id, { x: 100, y: 0, z: 0 }, token)
+    state().commitPreview(token)
+    state().cancelPreview(token)
+
+    expect(state()).toBe(afterEnd)
+  })
+
+  it('commits a baseline-relative unit face resize and its anchored position together', () => {
+    const cabinet = addCabinet()
+    const before = state().project
+    const token = state().beginPreview()
+    const face = { axis: 'x', side: 'max' } as const
+    state().resizeUnitFace(cabinet.id, face, 50, token)
+    state().resizeUnitFace(cabinet.id, face, 100, token)
+    state().commitPreview(token)
+    const after = state().project
+
+    expect(after.units[0]).toMatchObject({ params: { width: 900, panelThickness: 18 }, position: { x: 50 } })
+    expect(after.units[0].parts.find((part) => part.role === 'top')?.dimensions.width).toBe(900)
     state().undo()
     expect(state().project).toBe(before)
     state().redo()
@@ -80,10 +138,10 @@ describe('editor history', () => {
     const resized = state().project
     state().undo()
 
-    state().beginPreview()
-    state().moveUnit(cabinet.id, { x: 20, y: 0, z: 0 })
-    state().moveUnit(cabinet.id, cabinet.position)
-    state().commitPreview()
+    const token = state().beginPreview()
+    state().moveUnit(cabinet.id, { x: 20, y: 0, z: 0 }, token)
+    state().moveUnit(cabinet.id, cabinet.position, token)
+    state().commitPreview(token)
     state().resizeUnit(cabinet.id, { width: 20 })
     expect(state().error).toBeTruthy()
     expect(state().project).toBe(start)
@@ -97,9 +155,9 @@ describe('editor history', () => {
     state().moveUnit(cabinet.id, { x: 40, y: 0, z: 0 })
     state().undo()
 
-    state().beginPreview()
-    state().moveUnit(cabinet.id, { x: 60, y: 0, z: 0 })
-    state().commitPreview()
+    const token = state().beginPreview()
+    state().moveUnit(cabinet.id, { x: 60, y: 0, z: 0 }, token)
+    state().commitPreview(token)
     const alternate = state().project
     state().redo()
 
@@ -139,10 +197,10 @@ describe('editor history', () => {
   it('discards an active preview before applying an unrelated document change', () => {
     const cabinet = addCabinet()
     const before = state().project
-    state().beginPreview()
-    state().moveUnit(cabinet.id, { x: 50, y: 0, z: 0 })
+    const token = state().beginPreview()
+    state().moveUnit(cabinet.id, { x: 50, y: 0, z: 0 }, token)
     state().addBoard()
-    state().commitPreview()
+    state().commitPreview(token)
 
     expect(state().project.units[0]).toBe(cabinet)
     expect(state().project.looseParts).toHaveLength(1)
@@ -152,12 +210,12 @@ describe('editor history', () => {
 
   it.each(['newProject', 'replaceProject'] as const)('clears preview and history on %s', (action) => {
     const cabinet = addCabinet()
-    state().beginPreview()
-    state().moveUnit(cabinet.id, { x: 50, y: 0, z: 0 })
+    const token = state().beginPreview()
+    state().moveUnit(cabinet.id, { x: 50, y: 0, z: 0 }, token)
     if (action === 'newProject') state().newProject()
     else state().replaceProject({ version: 2, name: 'Imported', units: [], looseParts: [] })
     const switched = state().project
-    state().cancelPreview()
+    state().cancelPreview(token)
     state().undo()
     state().redo()
 

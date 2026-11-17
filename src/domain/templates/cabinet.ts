@@ -1,5 +1,5 @@
 import { getFinishedPartBounds } from '../edgeBanding'
-import type { Axis, FurnitureProject, FurnitureUnit, PartV2 } from '../types'
+import type { Axis, FurnitureProject, FurnitureProjectV2, FurnitureUnit, PartV2, Position } from '../types'
 import { validateDimensions } from '../validation'
 import { defaultMaterial } from '../../editor/factories'
 
@@ -84,16 +84,30 @@ export function generateCabinetParts(params: Readonly<Record<string, number>>): 
   return generateParts(params, (index) => minimumShelfCenter(t, index) + freeHeight * ((index + 1) / (shelfCount + 1)))
 }
 
-export function findCabinetShelfCenter(parts: PartV2[], shelf: PartV2, left: PartV2, right: PartV2): number | undefined {
+export function findCabinetShelfCenter(
+  project: FurnitureProjectV2, cabinet: FurnitureUnit, shelf: PartV2, left: PartV2, right: PartV2,
+): number | undefined {
   const { min, max } = getFinishedPartBounds(shelf)
   const leftBounds = getFinishedPartBounds(left)
   const rightBounds = getFinishedPartBounds(right)
-  const partBounds = parts.map((part) => ({ role: part.role, ...getFinishedPartBounds(part) }))
+  const partBounds = cabinet.parts.map((part) => ({ role: part.role, ...getFinishedPartBounds(part) }))
   const bottom = partBounds.find((bounds) => bounds.role === 'bottom')
   const top = partBounds.find((bounds) => bounds.role === 'top')
   let cursor = Math.max(leftBounds.min.y, rightBounds.min.y, bottom?.max.y ?? -Infinity)
   const limit = Math.min(leftBounds.max.y, rightBounds.max.y, top?.min.y ?? Infinity)
-  const obstacles = partBounds.filter((bounds) =>
+  const inCabinetSpace = (parts: PartV2[], position: Position) => {
+    const x = position.x - cabinet.position.x
+    const y = position.y - cabinet.position.y
+    const z = position.z - cabinet.position.z
+    return parts.map((part) => {
+      const local = part.localPosition
+      return getFinishedPartBounds({ ...part, localPosition: { x: local.x + x, y: local.y + y, z: local.z + z } })
+    })
+  }
+  const worldObstacles = project.units.filter((unit) => unit.id !== cabinet.id)
+    .flatMap((unit) => inCabinetSpace(unit.parts, unit.position))
+  const looseObstacles = inCabinetSpace(project.looseParts, { x: 0, y: 0, z: 0 })
+  const obstacles = [...partBounds, ...worldObstacles, ...looseObstacles].filter((bounds) =>
     bounds.max.x > min.x && bounds.min.x < max.x && bounds.max.z > min.z && bounds.min.z < max.z
     && bounds.max.y > cursor && bounds.min.y < limit,
   ).sort((a, b) => a.min.y - b.min.y)

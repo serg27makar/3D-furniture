@@ -16,10 +16,12 @@ export default function App() {
   const fileInput = useRef<HTMLInputElement>(null)
 
   const save = () => {
-    const blob = new Blob([serializeProject(project)], { type: 'application/json' })
+    const current = useEditorStore.getState()
+    const committed = current.preview?.project ?? current.project
+    const blob = new Blob([serializeProject(committed)], { type: 'application/json' })
     const link = document.createElement('a')
     link.href = URL.createObjectURL(blob)
-    link.download = `${project.name || 'furniture-project'}.json`
+    link.download = `${committed.name || 'furniture-project'}.json`
     link.click()
     URL.revokeObjectURL(link.href)
   }

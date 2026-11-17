@@ -1,8 +1,10 @@
+import { getFinishedPartBounds } from './edgeBanding'
 import { isPartV2 } from './migrateProject'
 import type { Axis, FurnitureProjectV2, PartV2, Position, Selection } from './types'
+import { moveUnit, resizeUnit } from './units'
 import { isFinitePosition } from './validation'
 
-export { moveUnit, resizeUnit } from './units'
+export { moveUnit, resizeUnit }
 
 export type PartSelection = Extract<Selection, { type: 'part' }>
 export type PartFace = { axis: Axis; side: 'min' | 'max' }
@@ -35,6 +37,38 @@ export function movePart(project: FurnitureProjectV2, selection: PartSelection, 
     if (position.x === x && position.y === y && position.z === z) return part
     return { ...part, localPosition: { ...position } }
   })
+}
+
+function unitFaceCoordinate(parts: PartV2[], axis: Axis, side: PartFace['side']): number {
+  const extreme = side === 'min' ? Math.min : Math.max
+  return parts.reduce((edge, part) => extreme(edge, getFinishedPartBounds(part)[side][axis]), side === 'min' ? Infinity : -Infinity)
+}
+
+// Regenerate the envelope and apply the anchoring offset in the same operation.
+export function resizeUnitFace(project: FurnitureProjectV2, unitId: string, { axis, side }: PartFace, delta: number): FurnitureProjectV2 {
+  const index = project.units.findIndex((unit) => unit.id === unitId)
+  if (index === -1 || delta === 0) return project
+  const unit = project.units[index]
+  const dimension = dimensionByAxis[axis]
+  const resized = resizeUnit(project, unitId, { [dimension]: unit.params[dimension] + (side === 'max' ? delta : -delta) })
+  const next = resized.units[index]
+
+  const before = new Map(unit.parts.map((part) => [part.id, part]))
+  const thicknessChanged = next.parts.some((part) => {
+    const original = before.get(part.id)
+    if (!original) return false
+    const thickness = dimensionByAxis[original.thicknessAxis]
+    return part.thicknessAxis !== original.thicknessAxis || part.dimensions[thickness] !== original.dimensions[thickness]
+      || part.material.thickness !== original.material.thickness
+  })
+  if (thicknessChanged || next.params.panelThickness !== unit.params.panelThickness) {
+    throw new Error('Товщина плити змінюється у властивостях')
+  }
+
+  if (unit.parts.length === 0) return resized
+  const anchoredSide = side === 'min' ? 'max' : 'min'
+  const offset = unitFaceCoordinate(unit.parts, axis, anchoredSide) - unitFaceCoordinate(next.parts, axis, anchoredSide)
+  return moveUnit(resized, unitId, { ...unit.position, [axis]: unit.position[axis] + offset })
 }
 
 // Delta is the signed displacement of the moving face along the axis, in millimeters.

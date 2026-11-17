@@ -1,37 +1,40 @@
 import { create } from 'zustand'
 import { isPartV2, migrateProject } from '../domain/migrateProject'
 import { findCabinetShelfCenter, type CabinetParams } from '../domain/templates/cabinet'
-import { movePart, moveUnit, resizePartFace, resizeUnit, type PartFace, type PartSelection } from '../domain/transforms'
+import { movePart, moveUnit, resizePartFace, resizeUnit, resizeUnitFace, type PartFace, type PartSelection } from '../domain/transforms'
 import type { FurnitureProject, FurnitureProjectV2, FurnitureUnit, PartV2, Position, Selection } from '../domain/types'
 import { addUnit, duplicateUnit, projectEntityIds, removeUnit, reserveId } from '../domain/units'
 import { isFinitePosition, validateDimensions } from '../domain/validation'
 import { createBoard, defaultMaterial, materials } from './factories'
 import { emptyHistory, recordChange, redo, undo, type DocumentSnapshot, type History } from './history'
 
+export type PreviewToken = symbol
+
 interface EditorState extends DocumentSnapshot {
   error: string | null
   documentRevision: number
   history: History
-  preview: DocumentSnapshot | null
-  beginPreview: () => void
-  commitPreview: () => void
-  cancelPreview: () => void
+  preview: (DocumentSnapshot & { token: PreviewToken }) | null
+  beginPreview: () => PreviewToken
+  commitPreview: (token: PreviewToken) => void
+  cancelPreview: (token: PreviewToken) => void
   undo: () => void
   redo: () => void
   loadCabinet: (params?: CabinetParams) => void
   addUnit: (templateId: string, params?: Record<string, number>) => void
   removeUnit: (unitId: string) => void
   duplicateUnit: (unitId: string) => void
-  moveUnit: (unitId: string, position: Position) => void
-  movePart: (selection: PartSelection, position: Position) => void
-  resizePartFace: (selection: PartSelection, face: PartFace, delta: number) => void
-  resizeUnit: (unitId: string, params: Record<string, number>) => void
+  moveUnit: (unitId: string, position: Position, token?: PreviewToken) => void
+  movePart: (selection: PartSelection, position: Position, token?: PreviewToken) => void
+  resizePartFace: (selection: PartSelection, face: PartFace, delta: number, token?: PreviewToken) => void
+  resizeUnitFace: (unitId: string, face: PartFace, delta: number, token?: PreviewToken) => void
+  resizeUnit: (unitId: string, params: Record<string, number>, token?: PreviewToken) => void
   newProject: () => void
   addBoard: () => void
   addShelf: () => void
   selectUnit: (unitId: string | null) => void
   selectPart: (id: string | null, unitId?: string) => void
-  updateSelected: (patch: Partial<Omit<PartV2, 'id' | 'role'>>) => void
+  updateSelected: (patch: Partial<Omit<PartV2, 'id' | 'role'>>, token?: PreviewToken) => void
   deleteSelected: () => void
   setSelectedMaterial: (materialId: string) => void
   replaceProject: (project: FurnitureProject | FurnitureProjectV2) => void
@@ -91,15 +94,16 @@ export const useEditorStore = create<EditorState>((set, get) => {
   const perform = (
     command: (state: EditorState) => DocumentUpdate,
     errorMessage: string,
-    mode: 'document' | 'preview' = 'document',
+    token?: PreviewToken,
   ) => {
     set((state) => {
+      if (token !== undefined && token !== state.preview?.token) return state
       try {
-        const before = state.preview ?? snapshot(state)
-        // Each preview is evaluated against the same geometry, including face deltas.
+        // Frames and unrelated edits start from committed geometry. Only the owner can replace the draft.
+        const before = snapshot(state.preview ?? state)
         const update = command(state.preview ? { ...state, ...before } : state)
         const project = update.project ?? before.project
-        if (state.preview && mode === 'preview') return { project, error: null }
+        if (token !== undefined) return { project, error: null }
 
         const selection = update.selection === undefined ? before.selection : update.selection
         return {
@@ -117,7 +121,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
     const restored = result?.snapshot ?? state.preview
     if (!restored) return state
     return {
-      ...restored,
+      ...snapshot(restored),
       history: result?.history ?? state.history,
       preview: null,
       error: null,
@@ -146,11 +150,20 @@ export const useEditorStore = create<EditorState>((set, get) => {
     documentRevision: 0,
     history: emptyHistory,
     preview: null,
-    beginPreview: () => set((state) => state.preview ? state : { preview: snapshot(state) }),
-    commitPreview: () => set((state) => state.preview
-      ? { history: recordChange(state.history, state.preview, snapshot(state)), preview: null }
+    beginPreview: () => {
+      const token = Symbol()
+      set((state) => {
+        const before = snapshot(state.preview ?? state)
+        return { ...before, preview: { ...before, token } }
+      })
+      return token
+    },
+    commitPreview: (token) => set((state) => state.preview && state.preview.token === token
+      ? { history: recordChange(state.history, snapshot(state.preview), snapshot(state)), preview: null }
       : state),
-    cancelPreview: () => set((state) => state.preview ? { ...state.preview, preview: null, error: null } : state),
+    cancelPreview: (token) => set((state) => state.preview && state.preview.token === token
+      ? { ...snapshot(state.preview), preview: null, error: null }
+      : state),
     undo: () => navigateHistory(undo),
     redo: () => navigateHistory(redo),
     loadCabinet: (params) => appendUnit(
@@ -167,24 +180,28 @@ export const useEditorStore = create<EditorState>((set, get) => {
       project: removeUnit(project, unitId),
       selection: selection?.unitId === unitId ? null : selection,
     }), 'Не вдалося видалити меблі'),
-    moveUnit: (unitId, position) => perform(
+    moveUnit: (unitId, position, token) => perform(
       ({ project }) => ({ project: moveUnit(project, unitId, position) }),
-      'Не вдалося перемістити меблі', 'preview',
+      'Не вдалося перемістити меблі', token,
     ),
-    movePart: (selection, position) => perform(
+    movePart: (selection, position, token) => perform(
       ({ project }) => ({ project: movePart(project, selection, position) }),
-      'Не вдалося перемістити деталь', 'preview',
+      'Не вдалося перемістити деталь', token,
     ),
-    resizePartFace: (selection, face, delta) => perform(
+    resizePartFace: (selection, face, delta, token) => perform(
       ({ project }) => ({ project: resizePartFace(project, selection, face, delta) }),
-      'Не вдалося змінити розміри деталі', 'preview',
+      'Не вдалося змінити розміри деталі', token,
     ),
-    resizeUnit: (unitId, params) => perform(({ project, selection, documentRevision }) => {
+    resizeUnitFace: (unitId, face, delta, token) => perform(
+      ({ project }) => ({ project: resizeUnitFace(project, unitId, face, delta) }),
+      'Не вдалося змінити габарити', token,
+    ),
+    resizeUnit: (unitId, params, token) => perform(({ project, selection, documentRevision }) => {
       const resized = resizeUnit(project, unitId, params)
       const selected = getSelectedPart(project, selection)
       const partRegenerated = selected !== undefined && selected !== getSelectedPart(resized, selection)
       return { project: resized, documentRevision: documentRevision + Number(partRegenerated) }
-    }, 'Не вдалося змінити габарити', 'preview'),
+    }, 'Не вдалося змінити габарити', token),
     newProject: () => set((state) => resetDocument(state, emptyProject())),
     addBoard: () => perform(({ project }) => {
       const { position, ...board } = createBoard()
@@ -227,7 +244,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         material: { ...defaultMaterial, thickness },
         edgeBanding: { sides: [], thickness: 1, includedInFinishedSize: false },
       }
-      const y = findCabinetShelfCenter(cabinet.parts, part, left, right)
+      const y = findCabinetShelfCenter(project, cabinet, part, left, right)
       if (y === undefined || !validateDimensions(part.dimensions).ok || !isFinitePosition({ ...part.localPosition, y })) {
         throw new Error('Недостатньо місця для додавання полиці')
       }
@@ -244,7 +261,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       if (partId === null || !getParts(project, unitId).some((part) => part.id === partId)) return null
       return unitId === undefined ? { type: 'part', partId } : { type: 'part', unitId, partId }
     }),
-    updateSelected: (patch) => perform(({ project, selection }) => {
+    updateSelected: (patch, token) => perform(({ project, selection }) => {
       const current = getSelectedPart(project, selection)
       if (!current || selection?.type !== 'part') return {}
       const updated = structuredClone({ ...current, ...patch, id: current.id, role: current.role })
@@ -253,7 +270,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       }
       const parts = getParts(project, selection.unitId).map((part) => part.id === current.id ? updated : part)
       return { project: replaceParts(project, parts, selection.unitId) }
-    }, 'Некоректне значення', 'preview'),
+    }, 'Некоректне значення', token),
     deleteSelected: () => perform(({ project, selection }) => {
       if (!selection) return {}
       if (selection.type === 'unit') return { project: removeUnit(project, selection.unitId), selection: null }

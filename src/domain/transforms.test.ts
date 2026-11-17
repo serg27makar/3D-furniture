@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { getFinishedPartBounds } from './edgeBanding'
-import { movePart, moveUnit, resizePartFace } from './transforms'
+import { movePart, moveUnit, resizePartFace, resizeUnitFace } from './transforms'
 import type { FurnitureProjectV2, PartV2 } from './types'
 import { addUnit } from './units'
 
@@ -102,6 +102,51 @@ describe('domain transforms', () => {
       expect(resizePartFace(project, selection, { axis, side: 'max' }, 12)).toBe(project)
     },
   )
+
+  it.each([
+    { axis: 'x', side: 'max', delta: 100, param: 'width', size: 900, position: 50, min: -400, max: 500 },
+    { axis: 'x', side: 'min', delta: -100, param: 'width', size: 900, position: -50, min: -500, max: 400 },
+    { axis: 'y', side: 'max', delta: 40, param: 'height', size: 940, position: 0, min: 0, max: 940 },
+    { axis: 'y', side: 'min', delta: -40, param: 'height', size: 940, position: -40, min: -40, max: 900 },
+    { axis: 'z', side: 'max', delta: 50, param: 'depth', size: 470, position: 25, min: -210, max: 260 },
+    { axis: 'z', side: 'min', delta: -50, param: 'depth', size: 470, position: -25, min: -260, max: 210 },
+  ] as const)('resizes a cabinet on its $axis $side face and anchors the opposite face', ({ axis, side, delta, param, size, position, min, max }) => {
+    const { project, cabinet } = cabinetFixture()
+    const resized = resizeUnitFace(project, cabinet.id, { axis, side }, delta)
+    const unit = resized.units[0]
+    const bounds = unit.parts.map(getFinishedPartBounds)
+    expect(unit.params).toEqual({ ...cabinet.params, [param]: size })
+    expect(unit.position).toEqual({ ...cabinet.position, [axis]: position })
+    expect(Math.min(...bounds.map((part) => part.min[axis])) + unit.position[axis]).toBe(min)
+    expect(Math.max(...bounds.map((part) => part.max[axis])) + unit.position[axis]).toBe(max)
+    expect(resized.units[1]).toBe(project.units[1])
+  })
+
+  it('preserves imported cabinet and part thickness during an envelope resize', () => {
+    const base: FurnitureProjectV2 = { version: 2, name: 'Imported', units: [], looseParts: [] }
+    const generated = addUnit(base, 'cabinet', { panelThickness: 22 })
+    const [cabinet] = generated.units
+    const right = cabinet.parts.find((part) => part.role === 'right')!
+    const imported = {
+      ...generated,
+      units: [{ ...cabinet, parts: cabinet.parts.map((part) => part === right
+        ? { ...right, dimensions: { ...right.dimensions, width: 24 }, material: { ...right.material, thickness: 24 } }
+        : part) }],
+    }
+
+    const result = resizeUnitFace(imported, cabinet.id, { axis: 'x', side: 'max' }, 50)
+    expect(result.units[0].params).toMatchObject({ width: 850, panelThickness: 22 })
+    expect(result.units[0].parts.find((part) => part.id === right.id))
+      .toMatchObject({ dimensions: { width: 24 }, material: { thickness: 24 }, thicknessAxis: 'x' })
+  })
+
+  it('rejects an envelope resize if a differently oriented imported part would change thickness', () => {
+    const { project, cabinet, shelf } = cabinetFixture()
+    const imported = { ...project, units: [{ ...cabinet, parts: cabinet.parts.map((part) =>
+      part === shelf ? { ...shelf, thicknessAxis: 'x' as const } : part) }, project.units[1]] }
+    expect(() => resizeUnitFace(imported, cabinet.id, { axis: 'x', side: 'max' }, 50)).toThrow(/Товщина/)
+    expect(imported.units[0].parts.at(-1)?.dimensions.width).toBe(764)
+  })
 
   it('rejects invalid positions and dimensions while retaining the original geometry', () => {
     const { project, shelf, selection } = cabinetFixture()
