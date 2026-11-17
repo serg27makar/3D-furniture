@@ -203,6 +203,107 @@ test('waits for a complete decimal before committing an idle thickness edit', as
   await expect(thickness).toHaveValue('24.25')
   await expect(thickness).toBeFocused()
   expect(await resizeHistory(page)).toEqual({ undoEntries: 2, preview: false })
+
+  await thickness.fill('24.260')
+  await thickness.press('ArrowLeft')
+  await page.clock.fastForward(500)
+  await expect(thickness).toHaveValue('24.260')
+  expect(await thickness.evaluate((input: HTMLInputElement) => input.selectionStart)).toBe(5)
+  await thickness.pressSequentially('5')
+  await expect(thickness).toHaveValue('24.2650')
+  await thickness.press('Enter')
+  await expect(thickness).toHaveValue('24.265')
+})
+
+test('clears a dangling decimal on Escape or Enter before subsequent typing', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Додати дошку' }).click()
+  const thickness = page.getByLabel('Висота, мм', { exact: true })
+
+  for (const key of ['Escape', 'Enter']) {
+    await thickness.press('End')
+    await thickness.pressSequentially('.')
+    await thickness.press(key)
+    await expect(thickness).toHaveValue('40')
+    await thickness.press('End')
+    await thickness.pressSequentially('5')
+    await thickness.press('Enter')
+    await expect(thickness).toHaveValue('405')
+    await thickness.fill('40')
+    await thickness.press('Enter')
+  }
+})
+
+test('keeps caret edits and Backspace at a dangling decimal out of history', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Додати дошку' }).click()
+  const thickness = page.getByLabel('Висота, мм', { exact: true })
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
+
+  await thickness.clear()
+  await thickness.pressSequentially('24.')
+  await thickness.press('ArrowLeft')
+  await thickness.pressSequentially('3')
+  await page.clock.fastForward(500)
+  expect(await resizeHistory(page)).toEqual({ undoEntries: 1, preview: false })
+  await expect(thickness).toHaveValue('243.')
+
+  await thickness.clear()
+  await thickness.pressSequentially('24.3')
+  await thickness.press('Backspace')
+  await page.clock.fastForward(500)
+  expect(await resizeHistory(page)).toEqual({ undoEntries: 1, preview: false })
+  await expect(thickness).toHaveValue('24.')
+  await thickness.blur()
+  await expect(thickness).toHaveValue('40')
+})
+
+test('keeps externally undone geometry and its redo entry after numeric idle', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Додати дошку' }).click()
+  const thickness = page.getByLabel('Висота, мм', { exact: true })
+  await thickness.fill('50')
+  await thickness.press('Enter')
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
+
+  await thickness.fill('60')
+  await page.evaluate(async (moduleUrl) => {
+    const { useEditorStore } = await import(moduleUrl) as typeof import('../src/editor/store')
+    useEditorStore.getState().undo()
+  }, '/src/editor/store.ts')
+  await page.clock.fastForward(500)
+
+  expect(await page.evaluate(async (moduleUrl) => {
+    const { project, history } = (await import(moduleUrl) as typeof import('../src/editor/store')).useEditorStore.getState()
+    return { height: project.looseParts[0].dimensions.height, redoEntries: history.redoStack.length }
+  }, '/src/editor/store.ts')).toEqual({ height: 40, redoEntries: 1 })
+  await expect(thickness).toHaveValue('40')
+  await expect(thickness).toBeFocused()
+})
+
+test('keeps native text Undo inside a field and uses document shortcuts after blur', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Додати дошку' }).click()
+  const thickness = page.getByLabel('Висота, мм', { exact: true })
+  await thickness.fill('50')
+  await thickness.press('Enter')
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
+
+  await thickness.press('End')
+  await thickness.pressSequentially('5')
+  await expect(thickness).toHaveValue('505')
+  await thickness.press('Control+z')
+  await expect(thickness).toHaveValue('50')
+  expect(await resizeHistory(page)).toEqual({ undoEntries: 2, preview: false })
+
+  await thickness.blur()
+  await page.keyboard.press('Control+z')
+  await expect(thickness).toHaveValue('40')
+  await page.keyboard.press('Control+Shift+z')
+  await expect(thickness).toHaveValue('50')
 })
 
 test('interrupts captured resize drags and commits on release of the initiating button', async ({ page }) => {

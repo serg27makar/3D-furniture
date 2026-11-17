@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { isEditableKeyTarget } from '../keyboard'
 
 export type TransformMode = 'move' | 'resize'
 type SelectionScope = 'part' | 'unit'
@@ -16,8 +17,7 @@ export function ViewportToolbar({ mode, onModeChange, scope, onScopeChange }: Vi
       if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
       const key = event.key.toLowerCase()
       if (key !== 'w' && key !== 'r') return
-      const target = event.composedPath()[0]
-      if (target instanceof Element && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return
+      if (isEditableKeyTarget(event)) return
       event.preventDefault()
       onModeChange(key === 'w' ? 'move' : 'resize')
     }

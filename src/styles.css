@@ -19,6 +19,7 @@ html,body,#root{height:100%}.app-shell{height:100dvh;min-height:0;grid-template-
 .scene-selection button{padding:5px 9px;border:0;border-radius:5px;background:transparent;color:#aeb6c0;font-size:13px;cursor:pointer}
 .scene-selection button[aria-pressed="true"]{background:#efa64b;color:#261a0b}
 .viewport-toolbar{z-index:2}
+.top-actions .button:disabled{opacity:.5;cursor:default}
 .resize-handle{display:block;width:14px;height:14px;padding:0;border:1px solid #382b1c;border-radius:3px;background:#f4c077;box-shadow:0 0 0 1px #f4c07766;cursor:grab;touch-action:none}
 .resize-handle:hover{background:#ffe0af}
 .resize-handle:active{cursor:grabbing}

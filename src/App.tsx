@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { EditorCanvas } from './scene/EditorCanvas'
 import { LibraryPanel } from './editor/components/LibraryPanel'
 import { PropertiesPanel } from './editor/components/PropertiesPanel'
 import { PartsListDialog } from './editor/components/PartsListDialog'
+import { isEditableKeyTarget } from './editor/keyboard'
 import { useEditorStore } from './editor/store'
 import { parseProjectV2, serializeProject } from './persistence/projectFile'
 
@@ -12,8 +13,26 @@ export default function App() {
   const error = useEditorStore((state) => state.error)
   const setError = useEditorStore((state) => state.setError)
   const newProject = useEditorStore((state) => state.newProject)
+  const history = useEditorStore((state) => state.history)
+  const undo = useEditorStore((state) => state.undo)
+  const redo = useEditorStore((state) => state.redo)
   const [partsOpen, setPartsOpen] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    const onHistoryShortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)
+        || event.key.toLowerCase() !== 'z' || isEditableKeyTarget(event)) return
+      const { history, undo, redo } = useEditorStore.getState()
+      const entries = event.shiftKey ? history.redoStack : history.undoStack
+      if (entries.length === 0) return
+      event.preventDefault()
+      if (event.shiftKey) redo()
+      else undo()
+    }
+    window.addEventListener('keydown', onHistoryShortcut)
+    return () => window.removeEventListener('keydown', onHistoryShortcut)
+  }, [])
 
   const save = () => {
     const current = useEditorStore.getState()
@@ -37,6 +56,10 @@ export default function App() {
         <div className="brand"><span className="logo">F</span><div><strong>Furniture Studio</strong><small>{project.name}</small></div></div>
         <div className="top-actions">
           <input ref={fileInput} className="sr-only" type="file" accept="application/json" onChange={(event) => void openFile(event.target.files?.[0])} />
+          <button type="button" className="button ghost" disabled={history.undoStack.length === 0} onClick={undo}
+            aria-keyshortcuts="Control+Z Meta+Z">Скасувати</button>
+          <button type="button" className="button ghost" disabled={history.redoStack.length === 0} onClick={redo}
+            aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z">Повторити</button>
           <button className="button ghost" onClick={newProject}>Новий проєкт</button>
           <button className="button ghost" onClick={() => fileInput.current?.click()}>Відкрити</button>
           <button className="button ghost" onClick={save}>Зберегти</button>

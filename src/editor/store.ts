@@ -73,8 +73,6 @@ function selectionForUnit(unit: FurnitureUnit): Selection {
   return { type: 'unit', unitId: unit.id }
 }
 
-type DocumentUpdate = Partial<DocumentSnapshot> & { documentRevision?: number }
-
 function snapshot({ project, selection }: DocumentSnapshot): DocumentSnapshot {
   return { project, selection }
 }
@@ -92,7 +90,7 @@ function resetDocument(state: EditorState, project: FurnitureProjectV2): Partial
 
 export const useEditorStore = create<EditorState>((set, get) => {
   const perform = (
-    command: (state: EditorState) => DocumentUpdate,
+    command: (state: EditorState) => Partial<DocumentSnapshot>,
     errorMessage: string,
     token?: PreviewToken,
   ) => {
@@ -106,9 +104,10 @@ export const useEditorStore = create<EditorState>((set, get) => {
         if (token !== undefined) return { project, error: null }
 
         const selection = update.selection === undefined ? before.selection : update.selection
+        const history = recordChange(state.history, before, { project, selection })
         return {
-          ...update, project, selection, error: null, preview: null,
-          history: recordChange(state.history, before, { project, selection }),
+          project, selection, error: null, preview: null, history,
+          documentRevision: state.documentRevision + Number(history !== state.history),
         }
       } catch (error) {
         return { error: error instanceof Error ? error.message : errorMessage }
@@ -125,7 +124,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       history: result?.history ?? state.history,
       preview: null,
       error: null,
-      documentRevision: state.documentRevision + 1,
+      documentRevision: state.documentRevision + Number(result !== undefined),
     }
   })
 
@@ -158,9 +157,11 @@ export const useEditorStore = create<EditorState>((set, get) => {
       })
       return token
     },
-    commitPreview: (token) => set((state) => state.preview && state.preview.token === token
-      ? { history: recordChange(state.history, snapshot(state.preview), snapshot(state)), preview: null }
-      : state),
+    commitPreview: (token) => set((state) => {
+      if (!state.preview || state.preview.token !== token) return state
+      const history = recordChange(state.history, snapshot(state.preview), snapshot(state))
+      return { history, preview: null, documentRevision: state.documentRevision + Number(history !== state.history) }
+    }),
     cancelPreview: (token) => set((state) => state.preview && state.preview.token === token
       ? { ...snapshot(state.preview), preview: null, error: null }
       : state),
@@ -196,12 +197,10 @@ export const useEditorStore = create<EditorState>((set, get) => {
       ({ project }) => ({ project: resizeUnitFace(project, unitId, face, delta) }),
       'Не вдалося змінити габарити', token,
     ),
-    resizeUnit: (unitId, params, token) => perform(({ project, selection, documentRevision }) => {
-      const resized = resizeUnit(project, unitId, params)
-      const selected = getSelectedPart(project, selection)
-      const partRegenerated = selected !== undefined && selected !== getSelectedPart(resized, selection)
-      return { project: resized, documentRevision: documentRevision + Number(partRegenerated) }
-    }, 'Не вдалося змінити габарити', token),
+    resizeUnit: (unitId, params, token) => perform(
+      ({ project }) => ({ project: resizeUnit(project, unitId, params) }),
+      'Не вдалося змінити габарити', token,
+    ),
     newProject: () => set((state) => resetDocument(state, emptyProject())),
     addBoard: () => perform(({ project }) => {
       const { position, ...board } = createBoard()
