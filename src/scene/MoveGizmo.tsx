@@ -15,6 +15,15 @@ interface OwnedDrag {
   session: ReturnType<typeof beginMoveDrag>
   pointerId: number
   touchAction: string
+  nativePointerUp: boolean
+}
+
+const primaryButton = 0
+const primaryButtonMask = 1
+
+function restorePointerInput(canvas: HTMLCanvasElement, { pointerId, touchAction }: OwnedDrag) {
+  if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId)
+  canvas.style.touchAction = touchAction
 }
 
 export function MoveGizmo({ proxy, enabled, orbit }: MoveGizmoProps) {
@@ -22,6 +31,7 @@ export function MoveGizmo({ proxy, enabled, orbit }: MoveGizmoProps) {
   const pending = useRef<{ event: PointerEvent; touchAction: string } | null>(null)
   const drag = useRef<OwnedDrag | null>(null)
   const consumeClick = useRef<number | null>(null)
+  const disconnectControl = useRef<(() => void) | null>(null)
   const [controlVersion, setControlVersion] = useState(0)
 
   useLayoutEffect(() => {
@@ -37,14 +47,29 @@ export function MoveGizmo({ proxy, enabled, orbit }: MoveGizmoProps) {
     const routePointer = (event: PointerEvent) => {
       const active = drag.current
       if (!active) return
-      if (active.pointerId !== event.pointerId) event.stopPropagation()
-      else if (event.type === 'pointerup' && event.button === 0) active.session.commit()
-      else if (event.type === 'pointercancel') active.session.cancel()
+      if (active.pointerId !== event.pointerId) {
+        if (event.type === 'pointermove' || event.type === 'pointerup') event.stopPropagation()
+        return
+      }
+      if (event.type === 'pointercancel' || event.type === 'lostpointercapture') {
+        active.session.cancel()
+        return
+      }
+      // A chord can report the primary release as pointermove while another button stays down.
+      if (event.buttons & primaryButtonMask) return
+      active.nativePointerUp = event.type === 'pointerup' && event.button === primaryButton
+      if (!active.nativePointerUp) event.stopPropagation()
+      active.session.commit()
     }
     const captureClick = (event: MouseEvent) => {
       if (consumeClick.current === null || event.detail === 0) return
       if (event instanceof PointerEvent && event.pointerId !== consumeClick.current) return
       consumeClick.current = null
+      event.stopPropagation()
+    }
+    const captureContextMenu = (event: MouseEvent) => {
+      if (!drag.current && !(event instanceof PointerEvent && event.pointerId === consumeClick.current)) return
+      event.preventDefault()
       event.stopPropagation()
     }
     const cancel = () => drag.current?.session.cancel()
@@ -56,6 +81,8 @@ export function MoveGizmo({ proxy, enabled, orbit }: MoveGizmoProps) {
 
     canvas.addEventListener('pointerdown', captureDown, true)
     canvas.addEventListener('click', captureClick, true)
+    canvas.addEventListener('contextmenu', captureContextMenu, true)
+    canvas.addEventListener('lostpointercapture', routePointer)
     ownerDocument.addEventListener('pointermove', routePointer, true)
     ownerDocument.addEventListener('pointerup', routePointer, true)
     ownerDocument.addEventListener('pointercancel', routePointer, true)
@@ -64,6 +91,8 @@ export function MoveGizmo({ proxy, enabled, orbit }: MoveGizmoProps) {
     return () => {
       canvas.removeEventListener('pointerdown', captureDown, true)
       canvas.removeEventListener('click', captureClick, true)
+      canvas.removeEventListener('contextmenu', captureContextMenu, true)
+      canvas.removeEventListener('lostpointercapture', routePointer)
       ownerDocument.removeEventListener('pointermove', routePointer, true)
       ownerDocument.removeEventListener('pointerup', routePointer, true)
       ownerDocument.removeEventListener('pointercancel', routePointer, true)
@@ -81,7 +110,7 @@ export function MoveGizmo({ proxy, enabled, orbit }: MoveGizmoProps) {
         try {
           active.session.cancel()
         } finally {
-          canvas.style.touchAction = active.touchAction
+          restorePointerInput(canvas, active)
         }
       }
     }
@@ -89,7 +118,7 @@ export function MoveGizmo({ proxy, enabled, orbit }: MoveGizmoProps) {
 
   const start = () => {
     const pointer = pending.current
-    if (!pointer || !pointer.event.isPrimary || drag.current) return
+    if (!pointer || !pointer.event.isPrimary || pointer.event.button !== primaryButton || drag.current) return
     const { project, selection, preview } = useEditorStore.getState()
     const target = getMoveTarget(preview?.project ?? project, selection)
     if (!target) return
@@ -100,19 +129,27 @@ export function MoveGizmo({ proxy, enabled, orbit }: MoveGizmoProps) {
       onEnd: (committed) => {
         const active = drag.current
         drag.current = null
-        if (!active || committed) return
-        canvas.style.touchAction = active.touchAction
-        const { project, selection } = useEditorStore.getState()
-        const restored = getMoveTarget(project, selection)?.origin
-        if (restored) proxy.position.set(restored.x, restored.y, restored.z)
-        // Recreate the control to release its internal pointer gesture after cancellation.
+        if (!active || (committed && active.nativePointerUp)) return
+        // Remove the native move listener immediately. Only a primary pointerup resets Drei's drag.
+        disconnectControl.current?.()
+        restorePointerInput(canvas, active)
+        if (!committed) {
+          const { project, selection } = useEditorStore.getState()
+          const restored = getMoveTarget(project, selection)?.origin
+          if (restored) proxy.position.set(restored.x, restored.y, restored.z)
+        }
         setControlVersion((version) => version + 1)
       },
     })
-    drag.current = { session, pointerId: pointer.event.pointerId, touchAction: pointer.touchAction }
+    drag.current = { session, pointerId: pointer.event.pointerId, touchAction: pointer.touchAction, nativePointerUp: false }
     consumeClick.current = pointer.event.pointerId
     // The drag belongs to the handle, so scene selection and orbit must not receive this down event.
     pointer.event.stopPropagation()
+    try {
+      canvas.setPointerCapture(pointer.event.pointerId)
+    } catch {
+      session.cancel()
+    }
   }
 
   const preview = () => {
@@ -120,12 +157,14 @@ export function MoveGizmo({ proxy, enabled, orbit }: MoveGizmoProps) {
     if (position) proxy.position.set(position.x, position.y, position.z)
   }
 
-  return enabled ? <MoveControls key={controlVersion} canvas={canvas} proxy={proxy} onStart={start} onPreview={preview} /> : null
+  return enabled ? <MoveControls key={controlVersion} canvas={canvas} proxy={proxy} disconnectRef={disconnectControl}
+    onStart={start} onPreview={preview} /> : null
 }
 
-function MoveControls({ canvas, proxy, onStart, onPreview }: {
+function MoveControls({ canvas, proxy, disconnectRef, onStart, onPreview }: {
   canvas: HTMLCanvasElement
   proxy: Group
+  disconnectRef: RefObject<(() => void) | null>
   onStart: () => void
   onPreview: () => void
 }) {
@@ -135,8 +174,14 @@ function MoveControls({ canvas, proxy, onStart, onPreview }: {
   const connect = useCallback((control: ComponentRef<typeof TransformControls> | null) => {
     if (!control) return
     control.connect(canvas)
-    return () => control.dispose()
-  }, [canvas])
+    const dispose = () => {
+      if (disconnectRef.current !== dispose) return
+      disconnectRef.current = null
+      control.dispose()
+    }
+    disconnectRef.current = dispose
+    return dispose
+  }, [canvas, disconnectRef])
 
   return <TransformControls ref={connect} domElement={stagingElement} object={proxy} mode="translate" space="world"
     onMouseDown={onStart} onObjectChange={onPreview} />

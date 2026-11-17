@@ -1,5 +1,38 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { PerspectiveCamera, Vector3 } from 'three'
+
+async function projectedPointer(page: Page) {
+  const viewport = page.locator('.scene canvas')
+  await expect.poll(() => viewport.evaluate((element) => {
+    const scene = element.closest('.scene')!
+    return element.clientWidth === scene.clientWidth && element.clientHeight === scene.clientHeight
+  })).toBe(true)
+  const canvas = await viewport.boundingBox()
+  if (!canvas) throw new Error('The viewport canvas is missing')
+  const camera = new PerspectiveCamera(42, canvas.width / canvas.height, 0.1, 1000)
+  camera.position.set(1.8, 1.4, 2.2)
+  camera.lookAt(0, 0.45, 0)
+  camera.updateMatrixWorld()
+  return async (worldX: number, worldY: number, worldZ: number, steps = 1) => {
+    const point = new Vector3(worldX, worldY, worldZ).project(camera)
+    await page.mouse.move(canvas.x + (point.x + 1) * canvas.width / 2,
+      canvas.y + (1 - point.y) * canvas.height / 2, { steps })
+  }
+}
+
+function readHistory(page: Page) {
+  return page.evaluate(async (moduleUrl) => {
+    const { useEditorStore } = await import(moduleUrl) as typeof import('../src/editor/store')
+    const { history, preview } = useEditorStore.getState()
+    return { undoEntries: history.undoStack.length, preview: preview !== null }
+  }, '/src/editor/store.ts')
+}
+
+async function grabCabinetXAxis(page: Page, movePointer: Awaited<ReturnType<typeof projectedPointer>>, handleX: number) {
+  await movePointer(handleX, 0.45, 0)
+  await page.mouse.down()
+  expect((await readHistory(page)).preview).toBe(true)
+}
 
 test('drags a cabinet on an axis and a local part on a plane', async ({ page }) => {
   await page.goto('/')
@@ -12,20 +45,9 @@ test('drags a cabinet on an axis and a local part on a plane', async ({ page }) 
   const z = page.getByLabel('Z, мм', { exact: true })
   await expect(x).toHaveValue('0')
 
-  const canvas = await page.locator('.scene canvas').boundingBox()
-  if (!canvas) throw new Error('The viewport canvas is missing')
-  const camera = new PerspectiveCamera(42, canvas.width / canvas.height, 0.1, 1000)
-  camera.position.set(1.8, 1.4, 2.2)
-  camera.lookAt(0, 0.45, 0)
-  camera.updateMatrixWorld()
-  const movePointer = async (worldX: number, worldY: number, worldZ: number, steps = 1) => {
-    const point = new Vector3(worldX, worldY, worldZ).project(camera)
-    await page.mouse.move(canvas.x + (point.x + 1) * canvas.width / 2,
-      canvas.y + (1 - point.y) * canvas.height / 2, { steps })
-  }
+  const movePointer = await projectedPointer(page)
 
-  await movePointer(0.26, 0.45, 0)
-  await page.mouse.down()
+  await grabCabinetXAxis(page, movePointer, 0.26)
   await movePointer(0.38, 0.45, 0, 6)
   await expect(x).toHaveValue('120')
   await page.mouse.up()
@@ -71,3 +93,78 @@ test('drags a cabinet on an axis and a local part on a plane', async ({ page }) 
   await cabinet.click()
   await expect(x).toHaveValue('120')
 })
+
+test('releasing the initiating button commits once even while the right button stays down', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Створити тумбочку' }).click()
+  const x = page.getByLabel('X, мм', { exact: true })
+  await expect(x).toHaveValue('0')
+  const { undoEntries } = await readHistory(page)
+  const movePointer = await projectedPointer(page)
+
+  await grabCabinetXAxis(page, movePointer, 0.26)
+  await movePointer(0.38, 0.45, 0, 6)
+  await expect(x).toHaveValue('120')
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.up({ button: 'left' })
+  await expect.poll(() => readHistory(page)).toEqual({ undoEntries: undoEntries + 1, preview: false })
+  await movePointer(0.47, 0.45, 0, 4)
+  await page.mouse.up({ button: 'right' })
+  await page.keyboard.press('Escape')
+  await expect(x).toHaveValue('120')
+  expect(await readHistory(page)).toEqual({ undoEntries: undoEntries + 1, preview: false })
+
+  await grabCabinetXAxis(page, movePointer, 0.38)
+  await movePointer(0.45, 0.45, 0, 4)
+  await page.mouse.up()
+  await expect(x).toHaveValue('190')
+  expect(await readHistory(page)).toEqual({ undoEntries: undoEntries + 2, preview: false })
+
+  const canvas = page.locator('.scene canvas')
+  const bounds = await canvas.boundingBox()
+  if (!bounds) throw new Error('The viewport canvas is missing')
+  const orbitX = bounds.x + bounds.width * 0.8
+  const orbitY = bounds.y + bounds.height * 0.5
+  await page.mouse.move(orbitX, orbitY)
+  const beforeOrbit = await canvas.screenshot()
+  await page.mouse.down()
+  await page.mouse.move(orbitX + 50, orbitY + 25, { steps: 5 })
+  await page.mouse.up()
+  await expect.poll(async () => beforeOrbit.equals(await canvas.screenshot())).toBe(false)
+  await expect(x).toHaveValue('190')
+})
+
+for (const interruption of ['lost capture', 'pointer cancel', 'window blur'] as const) {
+  test(`cancels an owned drag after ${interruption} and accepts the next drag`, async ({ page }) => {
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Створити тумбочку' }).click()
+    const x = page.getByLabel('X, мм', { exact: true })
+    await expect(x).toHaveValue('0')
+    const { undoEntries } = await readHistory(page)
+    const movePointer = await projectedPointer(page)
+    const canvas = page.locator('.scene canvas')
+
+    await grabCabinetXAxis(page, movePointer, 0.26)
+    await movePointer(0.38, 0.45, 0, 6)
+    await expect(x).toHaveValue('120')
+    if (interruption === 'lost capture') {
+      await canvas.evaluate((element) => element.releasePointerCapture(1))
+      await movePointer(0.4, 0.45, 0)
+    } else if (interruption === 'pointer cancel') {
+      await canvas.dispatchEvent('pointercancel', { pointerId: 1, pointerType: 'mouse', isPrimary: true, bubbles: true })
+    } else {
+      await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+    }
+    await expect(x).toHaveValue('0')
+    await movePointer(0.47, 0.45, 0, 4)
+    await page.mouse.up()
+    await expect(x).toHaveValue('0')
+    expect(await readHistory(page)).toEqual({ undoEntries, preview: false })
+
+    await grabCabinetXAxis(page, movePointer, 0.26)
+    await movePointer(0.33, 0.45, 0, 4)
+    await page.mouse.up()
+    await expect(x).toHaveValue('70')
+    expect(await readHistory(page)).toEqual({ undoEntries: undoEntries + 1, preview: false })
+  })
+}

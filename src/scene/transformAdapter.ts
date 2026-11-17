@@ -49,6 +49,7 @@ export function beginMoveDrag(
   const orbitWasEnabled = orbit?.enabled ?? false
   if (orbit) orbit.enabled = false
   let active = true
+  let lastPosition = target.position
 
   const finish = (commit: boolean) => {
     if (!active) return
@@ -72,14 +73,17 @@ export function beginMoveDrag(
       if (!active) return
       try {
         const position = positionFromProxy(target, proxy, handle, proxyStart)
-        if (target.selection.type === 'unit') state().moveUnit(target.selection.unitId, position, token)
-        else state().movePart(target.selection, position, token)
-        if (!active) return
-        const { error } = state()
-        if (error) {
-          finish(false)
-          state().setError(error)
-          return
+        if (position.x !== lastPosition.x || position.y !== lastPosition.y || position.z !== lastPosition.z) {
+          if (target.selection.type === 'unit') state().moveUnit(target.selection.unitId, position, token)
+          else state().movePart(target.selection, position, token)
+          if (!active) return
+          const { error } = state()
+          if (error) {
+            finish(false)
+            state().setError(error)
+            return
+          }
+          lastPosition = position
         }
         return {
           x: target.origin.x + millimetersToSceneUnits(position.x - target.position.x),

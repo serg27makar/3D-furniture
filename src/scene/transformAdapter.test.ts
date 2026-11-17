@@ -103,6 +103,24 @@ describe('a Move drag', () => {
     expect(orbit.enabled).toBe(true)
   })
 
+  it('publishes a preview only when the pointer crosses into another snap step', () => {
+    selectCabinet()
+    const before = state().project
+    const drag = beginMoveDrag(selectedTarget(), 'X', { enabled: true })
+    const initial = state()
+    expect(drag.preview({ x: 1.222, y: 0.44, z: -0.507 })).toEqual({ x: 1.223, y: 0.44, z: -0.507 })
+    const firstStep = state()
+    expect(drag.preview({ x: 1.226, y: 0.44, z: -0.507 })).toEqual({ x: 1.223, y: 0.44, z: -0.507 })
+    expect(state()).toBe(firstStep)
+    drag.preview({ x: 1.206, y: 0.44, z: -0.507 })
+    expect(state().project).toBe(before)
+    const backAtStart = state()
+    expect(drag.preview({ x: 1.199, y: 0.44, z: -0.507 })).toEqual({ x: 1.203, y: 0.44, z: -0.507 })
+    expect(state()).toBe(backAtStart)
+    drag.commit()
+    expect(state().history).toBe(initial.history)
+  })
+
   it('releases OrbitControls when another preview supersedes the gesture', () => {
     selectCabinet()
     const orbit = { enabled: true }
