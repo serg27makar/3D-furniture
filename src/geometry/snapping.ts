@@ -1,7 +1,7 @@
 import { resizePartFace, resizeUnitFace } from '../domain/transforms'
 import type { PartFace } from '../domain/transforms'
 import type { Axis, FurnitureProjectV2, Position, Selection } from '../domain/types'
-import { axes, axisRoundoff, getPlacementGeometry, hasBroadPhaseOverlap, roundoff, signedOverlap, translateAabb } from './aabb'
+import { axes, axisRoundoff, coordinateRoundoff, getPlacementGeometry, hasBroadPhaseOverlap, roundoff, signedOverlap, translateAabb } from './aabb'
 import type { Aabb, BoundedPart, PlacementOptions } from './aabb'
 
 export const GRID_STEP = 10
@@ -42,10 +42,18 @@ export interface SnapOptions extends PlacementOptions {
 }
 
 export function snapGridDelta(delta: number): number {
+  if (!Number.isFinite(delta)) throw new RangeError('Grid delta must be finite')
   const magnitude = Math.abs(delta)
   // Match the pointer adapter's roundoff allowance when converting scene units to millimeters.
   const snapped = Math.round((magnitude + 1e-9) / GRID_STEP) * GRID_STEP
   return snapped === 0 ? 0 : Math.sign(delta) * snapped
+}
+
+function validGesture(transform: SnapTransform): boolean {
+  if (transform.type === 'move') {
+    return transform.axes.every((axis) => axes.includes(axis) && Number.isFinite(transform.delta[axis]))
+  }
+  return axes.includes(transform.face.axis) && sides.includes(transform.face.side) && Number.isFinite(transform.delta)
 }
 
 function gridMove({ delta, axes: active }: MoveTransform): Position {
@@ -69,8 +77,11 @@ function projection(a: Aabb, b: Aabb, axis: Axis) {
   }
 }
 
-function coincide(a: number, b: number): boolean {
-  return Math.abs(a - b) <= roundoff(a, b)
+function faceDelta(a: Aabb, aSide: PartFace['side'], b: Aabb, bSide: PartFace['side'], axis: Axis): number {
+  const from = a[aSide][axis]
+  const to = b[bSide][axis]
+  const delta = to - from
+  return Math.abs(delta) <= coordinateRoundoff(a, b, axis, from, to) ? 0 : delta
 }
 
 const compareText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
@@ -99,13 +110,19 @@ function thicknessFace(project: FurnitureProjectV2, selection: Selection, { axis
 function resizeSample(bounds: Aabb, { axis, side }: PartFace, delta: number): Aabb {
   const pointer = bounds[side][axis] + delta
   const anchor = bounds[side === 'min' ? 'max' : 'min'][axis]
-  return { min: { ...bounds.min, [axis]: Math.min(pointer, anchor) }, max: { ...bounds.max, [axis]: Math.max(pointer, anchor) } }
+  const uncertainty = bounds.uncertainty ?? { x: 0, y: 0, z: 0 }
+  return {
+    min: { ...bounds.min, [axis]: Math.min(pointer, anchor) },
+    max: { ...bounds.max, [axis]: Math.max(pointer, anchor) },
+    uncertainty: { ...uncertainty, [axis]: uncertainty[axis] + roundoff(bounds[side][axis], delta) },
+  }
 }
 
 /** Candidate proximity uses the raw pointer on its axis and the final grid delta on the other axes. */
 export function findCompatibleFaces(
   project: FurnitureProjectV2, selection: Selection, transform: SnapTransform, options: PlacementOptions = {},
 ): FaceCandidate[] {
+  if (!validGesture(transform)) return []
   if (transform.type === 'resize' && thicknessFace(project, selection, transform.face)) return []
   const { moving, targets } = getPlacementGeometry(project, selection, options)
   if (!moving) return []
@@ -116,7 +133,6 @@ export function findCompatibleFaces(
   for (const axis of axes) {
     if (!active.includes(axis)) continue
     const raw = transform.type === 'move' ? transform.delta[axis] : transform.delta
-    if (!Number.isFinite(raw)) continue
     const sample = transform.type === 'move'
       ? translateAabb(moving.bounds, { ...grid, [axis]: raw }) : resizeSample(moving.bounds, transform.face, raw)
     const movingSides = transform.type === 'move' ? sides : [transform.face.side]
@@ -130,45 +146,54 @@ export function findCompatibleFaces(
 
         for (const movingSide of movingSides) {
           const from = source.bounds[movingSide][axis]
-          const movingOuter = coincide(from, moving.bounds[movingSide][axis])
+          const movingOuter = faceDelta(source.bounds, movingSide, moving.bounds, movingSide, axis) === 0
           if (transform.type === 'resize' && !movingOuter) continue
           for (const targetSide of sides) {
             const to = target.bounds[targetSide][axis]
             const kind = movingSide === targetSide ? 'alignment' : 'contact'
-            if (!projected.overlaps && (kind === 'contact' || !movingOuter || !coincide(to, group.bounds[targetSide][axis]))) continue
-            const delta = to - from
+            const targetOuter = faceDelta(target.bounds, targetSide, group.bounds, targetSide, axis) === 0
+            if (!projected.overlaps && (kind === 'contact' || !movingOuter || !targetOuter)) continue
+            const delta = faceDelta(source.bounds, movingSide, target.bounds, targetSide, axis)
             const correction = delta - raw
-            if (Math.abs(correction) > FACE_SNAP_TOLERANCE + roundoff(from, to, raw)) continue
+            if (!Number.isFinite(delta) || Math.abs(correction) > FACE_SNAP_TOLERANCE
+              + coordinateRoundoff(source.bounds, target.bounds, axis, from, to, raw)) continue
             candidates.push({ kind, axis, movingSide, targetSide, moving: source, target, correction, delta, projectedArea: projected.area })
           }
         }
       }
     }
   }
-  return candidates.sort(compareCandidates)
+  const ordered = candidates.sort(compareCandidates)
+  return transform.type === 'resize'
+    ? ordered.filter((candidate) => validResizeCandidate(project, selection, transform.face, candidate)) : ordered
 }
 
-function validResizeCandidate(project: FurnitureProjectV2, selection: Selection, face: PartFace, candidate: FaceCandidate): boolean {
-  if (!selection) return false
+function tryResize(project: FurnitureProjectV2, selection: Selection, face: PartFace, delta: number): FurnitureProjectV2 | undefined {
+  if (!selection) return
   try {
-    // Regeneration can reject a dimension or move constituent faces. Confirm the actual result.
     const resized = selection.type === 'unit'
-      ? resizeUnitFace(project, selection.unitId, face, candidate.delta)
-      : resizePartFace(project, selection, face, candidate.delta)
-    const { moving } = getPlacementGeometry(resized, selection, { exclude: () => true })
-    const part = moving?.parts.find(({ selection }) => selection.partId === candidate.moving.selection.partId)
-    if (!part || !coincide(part.bounds[face.side][face.axis], candidate.target.bounds[candidate.targetSide][face.axis])) return false
-    const projected = projection(part.bounds, candidate.target.bounds, face.axis)
-    return projected.overlaps || (candidate.kind === 'alignment' && candidate.projectedArea === 0 && projected.nearby)
+      ? resizeUnitFace(project, selection.unitId, face, delta)
+      : resizePartFace(project, selection, face, delta)
+    if (delta === 0 || resized !== project) return resized
   } catch {
-    return false
+    // The domain rejects degenerate parts and unsupported or out-of-range dimensions.
+    return
   }
 }
 
-export interface SnapResult<T extends SnapTransform> {
-  transform: T
-  snap?: FaceCandidate
+function validResizeCandidate(project: FurnitureProjectV2, selection: Selection, face: PartFace, candidate: FaceCandidate): boolean {
+  const resized = tryResize(project, selection, face, candidate.delta)
+  if (!resized) return false
+  const { moving } = getPlacementGeometry(resized, selection, { exclude: () => true })
+  const part = moving?.parts.find(({ selection }) => selection.partId === candidate.moving.selection.partId)
+  if (!part || faceDelta(part.bounds, face.side, candidate.target.bounds, candidate.targetSide, face.axis) !== 0) return false
+  const projected = projection(part.bounds, candidate.target.bounds, face.axis)
+  return projected.overlaps || (candidate.kind === 'alignment' && candidate.projectedArea === 0 && projected.nearby)
 }
+
+export type SnapResult<T extends SnapTransform> =
+  | { transform: T; snap?: FaceCandidate; reason?: never }
+  | { transform?: undefined; snap?: undefined; reason: 'invalid-input' | 'invalid-resize' }
 
 export function snapTransform(project: FurnitureProjectV2, selection: Selection, transform: MoveTransform, options?: SnapOptions): SnapResult<MoveTransform>
 export function snapTransform(project: FurnitureProjectV2, selection: Selection, transform: ResizeTransform, options?: SnapOptions): SnapResult<ResizeTransform>
@@ -177,6 +202,7 @@ export function snapTransform(project: FurnitureProjectV2, selection: Selection,
 export function snapTransform(
   project: FurnitureProjectV2, selection: Selection, transform: SnapTransform, options: SnapOptions = {},
 ): SnapResult<SnapTransform> {
+  if (!validGesture(transform)) return { reason: 'invalid-input' }
   if (transform.type === 'resize' && thicknessFace(project, selection, transform.face)) {
     return { transform: { ...transform, delta: 0 } }
   }
@@ -187,6 +213,10 @@ export function snapTransform(
     if (snap) delta[snap.axis] = snap.delta
     return { transform: { ...transform, delta }, ...(snap && { snap }) }
   }
-  const snap = candidates.find((candidate) => validResizeCandidate(project, selection, transform.face, candidate))
-  return { transform: { ...transform, delta: snap?.delta ?? snapGridDelta(transform.delta) }, ...(snap && { snap }) }
+  const [snap] = candidates
+  if (snap) return { transform: { ...transform, delta: snap.delta }, snap }
+  const grid = snapGridDelta(transform.delta)
+  if (tryResize(project, selection, transform.face, grid)) return { transform: { ...transform, delta: grid } }
+  if (grid !== transform.delta && tryResize(project, selection, transform.face, transform.delta)) return { transform }
+  return { reason: 'invalid-resize' }
 }

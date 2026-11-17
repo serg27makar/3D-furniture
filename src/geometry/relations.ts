@@ -1,5 +1,5 @@
 import type { Axis, FurnitureProjectV2, Position, Selection } from '../domain/types'
-import { axes, axisRoundoff, getPlacementGeometry, hasBroadPhaseOverlap, roundoff, signedOverlap } from './aabb'
+import { assertValidAabb, axes, axisRoundoff, getPlacementGeometry, hasBroadPhaseOverlap, roundoff, signedOverlap, validClearance } from './aabb'
 import type { Aabb, BoundedPart, PlacementOptions } from './aabb'
 
 export type Contact =
@@ -15,6 +15,8 @@ export type AabbRelation =
   }
 
 export function compareAabbs(moving: Aabb, target: Aabb): AabbRelation {
+  assertValidAabb(moving)
+  assertValidAabb(target)
   const depth = {
     x: signedOverlap(moving, target, 'x'),
     y: signedOverlap(moving, target, 'y'),
@@ -73,17 +75,19 @@ export interface PlacementRelation {
 export function analyzePlacement(
   project: FurnitureProjectV2, selection: Selection, { maxGap = 0, ...options }: PlacementOptions & { maxGap?: number } = {},
 ): PlacementRelation[] {
+  const clearance = validClearance(maxGap)
   const { moving, targets } = getPlacementGeometry(project, selection, options)
   const results: PlacementRelation[] = []
   if (!moving) return results
   for (const group of targets) {
-    if (!hasBroadPhaseOverlap(moving.bounds, group.bounds, maxGap)) continue
+    if (!hasBroadPhaseOverlap(moving.bounds, group.bounds, clearance)) continue
     for (const source of moving.parts) for (const target of group.parts) {
       const relation = compareAabbs(source.bounds, target.bounds)
-      if (relation.kind === 'gap' && relation.gap.distance > maxGap) {
+      if (relation.kind === 'gap' && relation.gap.distance > clearance) {
+        if (!Number.isFinite(relation.gap.distance)) continue
         const uncertainty = Math.hypot(...axes.filter((axis) => relation.gap.axes[axis] > 0)
           .map((axis) => axisRoundoff(source.bounds, target.bounds, axis)))
-        if (relation.gap.distance > maxGap + uncertainty + roundoff(maxGap, relation.gap.distance)) continue
+        if (relation.gap.distance > clearance + uncertainty + roundoff(clearance, relation.gap.distance)) continue
       }
       results.push({ moving: source, target, relation })
     }

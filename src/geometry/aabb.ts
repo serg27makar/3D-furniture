@@ -1,9 +1,12 @@
-import { getFinishedPartBounds, getFinishedUnitBounds } from '../domain/edgeBanding'
+import { getFinishedPartBounds } from '../domain/edgeBanding'
 import type { Axis, FurnitureProjectV2, FurnitureUnit, PartV2, Position, Selection } from '../domain/types'
+import { isFinitePosition, validateDimensions } from '../domain/validation'
 
 export interface Aabb {
   min: Position
   max: Position
+  /** Floating point error budget inherited from local coordinates and translations. */
+  uncertainty?: Position
 }
 
 export const axes = ['x', 'y', 'z'] as const
@@ -13,18 +16,38 @@ export function roundoff(...values: number[]): number {
   return 8 * Number.EPSILON * Math.max(1, ...values.map(Math.abs))
 }
 
+export function assertValidAabb({ min, max, uncertainty }: Aabb): void {
+  if (!isFinitePosition(min) || !isFinitePosition(max) || axes.some((axis) => min[axis] > max[axis])
+    || (uncertainty && (!isFinitePosition(uncertainty) || axes.some((axis) => uncertainty[axis] < 0)))) {
+    throw new RangeError('AABB bounds must be finite and ordered')
+  }
+}
+
 export function translateAabb(bounds: Aabb, offset: Position): Aabb {
+  assertValidAabb(bounds)
+  if (!isFinitePosition(offset)) throw new RangeError('AABB translation must be finite')
   const translate = ({ x, y, z }: Position) => ({ x: x + offset.x, y: y + offset.y, z: z + offset.z })
-  return { min: translate(bounds.min), max: translate(bounds.max) }
+  const tolerance = (axis: Axis) => (bounds.uncertainty?.[axis] ?? 0) + roundoff(bounds.min[axis], bounds.max[axis], offset[axis])
+  const translated = {
+    min: translate(bounds.min), max: translate(bounds.max), uncertainty: { x: tolerance('x'), y: tolerance('y'), z: tolerance('z') },
+  }
+  assertValidAabb(translated)
+  return translated
 }
 
 export function partAabb(part: PartV2, unitPosition = origin): Aabb {
-  return translateAabb(getFinishedPartBounds(part), unitPosition)
+  if (!isFinitePosition(part.localPosition) || !validateDimensions(part.dimensions).ok
+    || !Number.isFinite(part.edgeBanding.thickness) || part.edgeBanding.thickness <= 0) {
+    throw new RangeError('Part geometry must be finite and have positive dimensions')
+  }
+  const bounds = getFinishedPartBounds(part)
+  const tolerance = (axis: Axis) => roundoff(part.localPosition[axis], bounds.min[axis], bounds.max[axis])
+  return translateAabb({ ...bounds, uncertainty: { x: tolerance('x'), y: tolerance('y'), z: tolerance('z') } }, unitPosition)
 }
 
 export function unitAabb(unit: FurnitureUnit): Aabb | undefined {
-  const envelope = getFinishedUnitBounds(unit.parts)
-  return envelope && translateAabb(envelope, unit.position)
+  if (!isFinitePosition(unit.position)) throw new RangeError('Unit position must be finite')
+  return enclose(unit.parts.map((part) => partAabb(part, unit.position)))
 }
 
 // Treat only floating point roundoff as zero; the snap radius is unrelated to collision precision.
@@ -32,15 +55,26 @@ export function signedOverlap(a: Aabb, b: Aabb, axis: Axis): number {
   const min = Math.max(a.min[axis], b.min[axis])
   const max = Math.min(a.max[axis], b.max[axis])
   const depth = max - min
-  return Math.abs(depth) <= roundoff(min, max) ? 0 : depth
+  return Math.abs(depth) <= axisRoundoff(a, b, axis) ? 0 : depth
 }
 
 export function axisRoundoff(a: Aabb, b: Aabb, axis: Axis): number {
-  return roundoff(Math.max(a.min[axis], b.min[axis]), Math.min(a.max[axis], b.max[axis]))
+  return coordinateRoundoff(a, b, axis, Math.max(a.min[axis], b.min[axis]), Math.min(a.max[axis], b.max[axis]))
+}
+
+export function coordinateRoundoff(a: Aabb, b: Aabb, axis: Axis, ...values: number[]): number {
+  return (a.uncertainty?.[axis] ?? 0) + (b.uncertainty?.[axis] ?? 0) + roundoff(...values)
 }
 
 export function hasBroadPhaseOverlap(a: Aabb, b: Aabb, padding = 0): boolean {
-  return axes.every((axis) => signedOverlap(a, b, axis) >= -padding - axisRoundoff(a, b, axis))
+  assertValidAabb(a)
+  assertValidAabb(b)
+  const clearance = validClearance(padding)
+  return axes.every((axis) => signedOverlap(a, b, axis) >= -clearance - axisRoundoff(a, b, axis))
+}
+
+export function validClearance(value: number): number {
+  return Number.isFinite(value) && value >= 0 ? value : 0
 }
 
 type Entity = NonNullable<Selection>
@@ -61,14 +95,22 @@ interface PlacementGroup {
   parts: BoundedPart[]
 }
 
-function group(selection: Entity, parts: BoundedPart[]): PlacementGroup | undefined {
-  if (parts.length === 0) return
-  const bounds = { min: { ...parts[0].bounds.min }, max: { ...parts[0].bounds.max } }
-  for (const part of parts.slice(1)) for (const axis of axes) {
-    bounds.min[axis] = Math.min(bounds.min[axis], part.bounds.min[axis])
-    bounds.max[axis] = Math.max(bounds.max[axis], part.bounds.max[axis])
+function enclose(boxes: Aabb[]): Aabb | undefined {
+  if (boxes.length === 0) return
+  const min = { ...boxes[0].min }
+  const max = { ...boxes[0].max }
+  const uncertainty = { ...origin }
+  for (const bounds of boxes) for (const axis of axes) {
+    min[axis] = Math.min(min[axis], bounds.min[axis])
+    max[axis] = Math.max(max[axis], bounds.max[axis])
+    uncertainty[axis] = Math.max(uncertainty[axis], bounds.uncertainty?.[axis] ?? 0)
   }
-  return { selection, bounds, parts }
+  return { min, max, uncertainty }
+}
+
+function group(selection: Entity, parts: BoundedPart[]): PlacementGroup | undefined {
+  const bounds = enclose(parts.map((part) => part.bounds))
+  return bounds && { selection, bounds, parts }
 }
 
 export function getPlacementGeometry(project: FurnitureProjectV2, selection: Selection, { exclude }: PlacementOptions = {}) {

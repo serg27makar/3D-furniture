@@ -51,6 +51,11 @@ describe('exact part relations', () => {
   ])('$title', ({ edge, kind }) => {
     expect(compareAabbs(box([0, edge], [0, 10], [0, 10]), box([0.3, 20], [0, 10], [0, 10])).kind).toBe(kind)
   })
+
+  it('rejects inverted and non-finite bounds', () => {
+    expect(() => compareAabbs(base, box([20, 10], [0, 10], [0, 10]))).toThrow(RangeError)
+    expect(() => compareAabbs(base, box([0, Infinity], [0, 10], [0, 10]))).toThrow(RangeError)
+  })
 })
 
 describe('placement analysis', () => {
@@ -103,5 +108,18 @@ describe('placement analysis', () => {
     expect(analyzePlacement(scene, pickPart('moving'), { maxGap: 15 })).toMatchObject([
       { target: { selection: pickPart('target') }, relation: { kind: 'gap', gap: { normalAxis: 'x' } } },
     ])
+  })
+
+  it.each([{ center: 5.3, kind: 'contact' }, { center: 5.299999, kind: 'interference' }])(
+    'distinguishes world-origin cancellation from real overlap at x=$center', ({ center, kind }) => {
+      const owner = unit('u', at(-200, 0, 0), [board('child', at(190.3, 25, 50), 20, 50, 100)])
+      const scene = project([board('target', at(center, 25, 50), 10, 50, 100)], [owner])
+      expect(analyzePlacement(scene, pickPart('child', 'u'))).toMatchObject([{ relation: { kind } }])
+    },
+  )
+
+  it.each([NaN, Infinity, -Infinity, -1])('keeps interference when maxGap is %s', (maxGap) => {
+    const scene = project([board('a', at(0, 0, 0), 20, 20, 20), board('b', at(10, 0, 0), 20, 20, 20)])
+    expect(analyzePlacement(scene, pickPart('a'), { maxGap })).toMatchObject([{ relation: { kind: 'interference' } }])
   })
 })
