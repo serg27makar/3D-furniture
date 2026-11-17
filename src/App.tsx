@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { EditorCanvas } from './scene/EditorCanvas'
 import { LibraryPanel } from './editor/components/LibraryPanel'
 import { PropertiesPanel } from './editor/components/PropertiesPanel'
@@ -6,6 +6,18 @@ import { PartsListDialog } from './editor/components/PartsListDialog'
 import { isEditableKeyTarget } from './editor/keyboard'
 import { useEditorStore } from './editor/store'
 import { parseProjectV2, serializeProject } from './persistence/projectFile'
+
+function prepareHistoryPress(event: PointerEvent<HTMLButtonElement>) {
+  if (!event.isPrimary || event.button !== 0) return
+  const { disabled, ownerDocument } = event.currentTarget
+  const focused = ownerDocument.activeElement
+  const editingNumber = focused instanceof HTMLInputElement && focused.inputMode === 'decimal'
+  if (!disabled && !editingNumber) return
+
+  // A pointer press must not blur the input. The native click still completes the action.
+  event.preventDefault()
+  if (!disabled) useEditorStore.getState().discardNumericDrafts()
+}
 
 export default function App() {
   const project = useEditorStore((state) => state.project)
@@ -56,9 +68,11 @@ export default function App() {
         <div className="brand"><span className="logo">F</span><div><strong>Furniture Studio</strong><small>{project.name}</small></div></div>
         <div className="top-actions">
           <input ref={fileInput} className="sr-only" type="file" accept="application/json" onChange={(event) => void openFile(event.target.files?.[0])} />
-          <button type="button" className="button ghost" disabled={history.undoStack.length === 0} onClick={undo}
+          <button type="button" className="button ghost" disabled={history.undoStack.length === 0}
+            onPointerDown={prepareHistoryPress} onClick={undo}
             aria-keyshortcuts="Control+Z Meta+Z">Скасувати</button>
-          <button type="button" className="button ghost" disabled={history.redoStack.length === 0} onClick={redo}
+          <button type="button" className="button ghost" disabled={history.redoStack.length === 0}
+            onPointerDown={prepareHistoryPress} onClick={redo}
             aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z">Повторити</button>
           <button className="button ghost" onClick={newProject}>Новий проєкт</button>
           <button className="button ghost" onClick={() => fileInput.current?.click()}>Відкрити</button>

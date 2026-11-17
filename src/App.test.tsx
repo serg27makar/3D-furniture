@@ -401,6 +401,41 @@ describe('App', () => {
     expect(useEditorStore.getState().project.looseParts).toHaveLength(2)
   })
 
+  it.each(['Скасувати', 'Повторити'] as const)('freezes pending numeric writes across a held history press on %s', (label) => {
+    vi.useFakeTimers()
+    try {
+      const store = useEditorStore.getState()
+      store.addBoard()
+      const { dimensions } = useEditorStore.getState().project.looseParts[0]
+      store.updateSelected({ dimensions: { ...dimensions, height: 50 } })
+      const redo = label === 'Повторити'
+      if (redo) store.undo()
+      render(<App />)
+      const field = screen.getByLabelText('Висота, мм')
+      const button = screen.getByRole('button', { name: label })
+      field.focus()
+      fireEvent.change(field, { target: { value: '60' } })
+      const before = useEditorStore.getState()
+
+      const movesFocus = fireEvent.pointerDown(button, { button: 0, isPrimary: true })
+      // JSDOM does not perform the browser's pointer focus default.
+      if (movesFocus) act(() => button.focus())
+      act(() => vi.advanceTimersByTime(500))
+      expect(useEditorStore.getState().project).toBe(before.project)
+      expect(useEditorStore.getState().history).toBe(before.history)
+      expect(field).toHaveFocus()
+
+      fireEvent.click(button)
+      act(() => vi.advanceTimersByTime(500))
+      const after = useEditorStore.getState()
+      expect(after.project.looseParts[0].dimensions.height).toBe(redo ? 50 : 40)
+      expect(after.history.undoStack).toHaveLength(redo ? 2 : 1)
+      expect(after.history.redoStack).toHaveLength(redo ? 0 : 1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('duplicates and deletes the selected unit through its properties', async () => {
     const user = userEvent.setup()
     render(<App />)

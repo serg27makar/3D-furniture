@@ -13,6 +13,7 @@ export type PreviewToken = symbol
 interface EditorState extends DocumentSnapshot {
   error: string | null
   documentRevision: number
+  discardNumericDrafts: () => void
   history: History
   preview: (DocumentSnapshot & { token: PreviewToken }) | null
   beginPreview: () => PreviewToken
@@ -147,6 +148,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
     selection: null,
     error: null,
     documentRevision: 0,
+    discardNumericDrafts: () => set(({ documentRevision }) => ({ documentRevision: documentRevision + 1 })),
     history: emptyHistory,
     preview: null,
     beginPreview: () => {

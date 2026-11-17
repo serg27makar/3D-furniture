@@ -106,6 +106,17 @@ function resizeHistory(page: Page) {
   }, '/src/editor/store.ts')
 }
 
+function boardHistory(page: Page) {
+  return page.evaluate(async (moduleUrl) => {
+    const { project, history } = (await import(moduleUrl) as typeof import('../src/editor/store')).useEditorStore.getState()
+    return {
+      height: project.looseParts[0].dimensions.height,
+      undoEntries: history.undoStack.length,
+      redoEntries: history.redoStack.length,
+    }
+  }, '/src/editor/store.ts')
+}
+
 test('moves one of two units and resizes a unit and a shelf by their handles', async ({ page }) => {
   await page.goto('/')
   const create = page.getByRole('button', { name: 'Створити тумбочку' })
@@ -275,10 +286,7 @@ test('keeps externally undone geometry and its redo entry after numeric idle', a
   }, '/src/editor/store.ts')
   await page.clock.fastForward(500)
 
-  expect(await page.evaluate(async (moduleUrl) => {
-    const { project, history } = (await import(moduleUrl) as typeof import('../src/editor/store')).useEditorStore.getState()
-    return { height: project.looseParts[0].dimensions.height, redoEntries: history.redoStack.length }
-  }, '/src/editor/store.ts')).toEqual({ height: 40, redoEntries: 1 })
+  expect(await boardHistory(page)).toEqual({ height: 40, undoEntries: 1, redoEntries: 1 })
   await expect(thickness).toHaveValue('40')
   await expect(thickness).toBeFocused()
 })
@@ -304,6 +312,59 @@ test('keeps native text Undo inside a field and uses document shortcuts after bl
   await expect(thickness).toHaveValue('40')
   await page.keyboard.press('Control+Shift+z')
   await expect(thickness).toHaveValue('50')
+})
+
+for (const action of ['Undo', 'Redo'] as const) {
+  test(`clicking enabled ${action} discards a pending numeric draft before navigating history`, async ({ page }) => {
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Додати дошку' }).click()
+    const field = page.getByLabel('Висота, мм', { exact: true })
+    const undo = page.getByRole('button', { name: 'Скасувати', exact: true })
+    const redo = page.getByRole('button', { name: 'Повторити', exact: true })
+    await field.fill('50')
+    await field.press('Enter')
+    if (action === 'Redo') await undo.click()
+
+    await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+    await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
+    await field.fill('60')
+    await (action === 'Redo' ? redo : undo).click()
+    await page.clock.fastForward(500)
+
+    const expected = action === 'Redo'
+      ? { height: 50, undoEntries: 2, redoEntries: 0 }
+      : { height: 40, undoEntries: 1, redoEntries: 1 }
+    expect(await boardHistory(page)).toEqual(expected)
+    await expect(field).toHaveValue(String(expected.height))
+    await expect(field).toBeFocused()
+  })
+}
+
+test('keyboard activates history buttons and a disabled pointer target keeps field focus', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Додати дошку' }).click()
+  const field = page.getByLabel('Висота, мм', { exact: true })
+  const undo = page.getByRole('button', { name: 'Скасувати', exact: true })
+  const redo = page.getByRole('button', { name: 'Повторити', exact: true })
+  await field.fill('50')
+  await field.press('Enter')
+  await undo.focus()
+  await page.keyboard.press('Enter')
+  expect(await boardHistory(page)).toEqual({ height: 40, undoEntries: 1, redoEntries: 1 })
+  await redo.focus()
+  await page.keyboard.press('Space')
+  expect(await boardHistory(page)).toEqual({ height: 50, undoEntries: 2, redoEntries: 0 })
+
+  await expect(redo).toBeDisabled()
+  const target = (await redo.boundingBox())!
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
+  await field.fill('60')
+  await page.mouse.click(target.x + target.width / 2, target.y + target.height / 2)
+  await expect(field).toBeFocused()
+  expect(await boardHistory(page)).toEqual({ height: 50, undoEntries: 2, redoEntries: 0 })
+  await page.clock.fastForward(500)
+  expect(await boardHistory(page)).toEqual({ height: 60, undoEntries: 3, redoEntries: 0 })
 })
 
 test('interrupts captured resize drags and commits on release of the initiating button', async ({ page }) => {
