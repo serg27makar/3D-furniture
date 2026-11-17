@@ -1,0 +1,167 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { useEditorStore } from './store'
+
+const state = useEditorStore.getState
+
+function addCabinet() {
+  state().addUnit('cabinet')
+  return state().project.units[0]
+}
+
+describe('editor history', () => {
+  beforeEach(() => state().newProject())
+
+  it('coalesces multiple move frames into one exact undo and redo entry', () => {
+    const cabinet = addCabinet()
+    const before = state().project
+    state().beginPreview()
+    state().moveUnit(cabinet.id, { x: 10, y: 0, z: 0 })
+    state().beginPreview()
+    state().moveUnit(cabinet.id, { x: 20.125, y: -10, z: -30 })
+    expect(state().project.units[0].position).toEqual({ x: 20.125, y: -10, z: -30 })
+    state().commitPreview()
+    const after = state().project
+
+    state().undo()
+    expect(state().project).toBe(before)
+    state().undo()
+    expect(state().project.units).toEqual([])
+    state().redo()
+    expect(state().project).toBe(before)
+    state().redo()
+    expect(state().project).toBe(after)
+    expect(state().selection).toEqual({ type: 'unit', unitId: cabinet.id })
+  })
+
+  it('can cancel a part move without adding an undo entry', () => {
+    const cabinet = addCabinet()
+    const shelf = cabinet.parts.find((part) => part.role === 'shelf-1')!
+    const selection = { type: 'part', unitId: cabinet.id, partId: shelf.id } as const
+    state().selectPart(shelf.id, cabinet.id)
+    const before = state().project
+    state().beginPreview()
+    state().movePart(selection, { x: 0, y: 510, z: 9 })
+    expect(state().project.units[0].parts.find((part) => part.id === shelf.id)?.localPosition.y).toBe(510)
+    state().cancelPreview()
+
+    expect(state().project).toBe(before)
+    expect(state().selection).toEqual(selection)
+    state().undo()
+    expect(state().project.units).toEqual([])
+  })
+
+  it('evaluates face drag deltas from the drag start and restores exact geometry', () => {
+    const cabinet = addCabinet()
+    const shelf = cabinet.parts.find((part) => part.role === 'shelf-1')!
+    const selection = { type: 'part', unitId: cabinet.id, partId: shelf.id } as const
+    const face = { axis: 'x', side: 'min' } as const
+    const before = state().project
+
+    state().beginPreview()
+    state().resizePartFace(selection, face, -10)
+    state().resizePartFace(selection, face, -25.5)
+    state().commitPreview()
+    const after = state().project
+    expect(after.units[0].parts.find((part) => part.id === shelf.id)).toMatchObject({
+      dimensions: { width: 789.5, height: 18, depth: 402 },
+      localPosition: { x: -12.75, y: 459, z: 9 },
+    })
+
+    state().undo()
+    expect(state().project).toBe(before)
+    state().redo()
+    expect(state().project).toBe(after)
+  })
+
+  it('preserves redo when a drag returns to its start or a resize is rejected', () => {
+    const cabinet = addCabinet()
+    const start = state().project
+    state().resizeUnit(cabinet.id, { width: 950 })
+    const resized = state().project
+    state().undo()
+
+    state().beginPreview()
+    state().moveUnit(cabinet.id, { x: 20, y: 0, z: 0 })
+    state().moveUnit(cabinet.id, cabinet.position)
+    state().commitPreview()
+    state().resizeUnit(cabinet.id, { width: 20 })
+    expect(state().error).toBeTruthy()
+    expect(state().project).toBe(start)
+    state().redo()
+
+    expect(state().project).toBe(resized)
+  })
+
+  it('clears redo when a different change commits after undo', () => {
+    const cabinet = addCabinet()
+    state().moveUnit(cabinet.id, { x: 40, y: 0, z: 0 })
+    state().undo()
+
+    state().beginPreview()
+    state().moveUnit(cabinet.id, { x: 60, y: 0, z: 0 })
+    state().commitPreview()
+    const alternate = state().project
+    state().redo()
+
+    expect(alternate.units[0].position.x).toBe(60)
+    expect(state().project).toBe(alternate)
+  })
+
+  it('keeps only the latest 100 committed document changes', () => {
+    const { id } = addCabinet()
+    for (let x = 1; x <= 101; x += 1) state().moveUnit(id, { x, y: 0, z: 0 })
+    for (let attempt = 0; attempt < 110; attempt += 1) state().undo()
+    expect(state().project.units[0].position.x).toBe(1)
+
+    for (let attempt = 0; attempt < 110; attempt += 1) state().redo()
+    expect(state().project.units[0].position.x).toBe(101)
+  })
+
+  it('supports undo and redo for structural edits and restores their selections', () => {
+    const cabinet = addCabinet()
+    state().addShelf()
+    const added = state().project
+    const shelfSelection = state().selection
+
+    state().deleteSelected()
+    const removed = state().project
+    state().undo()
+    expect(state().project).toBe(added)
+    expect(state().selection).toEqual(shelfSelection)
+    state().undo()
+    expect(state().project.units[0]).toBe(cabinet)
+    state().redo()
+    state().redo()
+    expect(state().project).toBe(removed)
+    expect(state().selection).toBeNull()
+  })
+
+  it('discards an active preview before applying an unrelated document change', () => {
+    const cabinet = addCabinet()
+    const before = state().project
+    state().beginPreview()
+    state().moveUnit(cabinet.id, { x: 50, y: 0, z: 0 })
+    state().addBoard()
+    state().commitPreview()
+
+    expect(state().project.units[0]).toBe(cabinet)
+    expect(state().project.looseParts).toHaveLength(1)
+    state().undo()
+    expect(state().project).toBe(before)
+  })
+
+  it.each(['newProject', 'replaceProject'] as const)('clears preview and history on %s', (action) => {
+    const cabinet = addCabinet()
+    state().beginPreview()
+    state().moveUnit(cabinet.id, { x: 50, y: 0, z: 0 })
+    if (action === 'newProject') state().newProject()
+    else state().replaceProject({ version: 2, name: 'Imported', units: [], looseParts: [] })
+    const switched = state().project
+    state().cancelPreview()
+    state().undo()
+    state().redo()
+
+    expect(state().project).toBe(switched)
+    expect(state().project.units).toEqual([])
+  })
+})

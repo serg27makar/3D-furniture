@@ -159,14 +159,21 @@ export function removeUnit(project: FurnitureProjectV2, unitId: string): Furnitu
 function updateUnit(project: FurnitureProjectV2, unitId: string, update: (unit: FurnitureUnit) => FurnitureUnit): FurnitureProjectV2 {
   const index = project.units.findIndex((unit) => unit.id === unitId)
   if (index === -1) return project
+  const unit = project.units[index]
+  const updated = update(unit)
+  if (updated === unit) return project
   const units = [...project.units]
-  units[index] = update(units[index])
+  units[index] = updated
   return { ...project, units }
 }
 
 export function moveUnit(project: FurnitureProjectV2, unitId: string, position: Position): FurnitureProjectV2 {
   if (!isFinitePosition(position)) throw new Error('Некоректне положення меблів')
-  return updateUnit(project, unitId, (unit) => ({ ...unit, position: { ...position } }))
+  return updateUnit(project, unitId, (unit) => {
+    const { x, y, z } = unit.position
+    if (position.x === x && position.y === y && position.z === z) return unit
+    return { ...unit, position: { ...position } }
+  })
 }
 
 export function resizeUnit(project: FurnitureProjectV2, unitId: string, overrides: Record<string, number>): FurnitureProjectV2 {
@@ -175,6 +182,7 @@ export function resizeUnit(project: FurnitureProjectV2, unitId: string, override
     if (!template) throw new Error('Шаблон меблів недоступний')
     const params = { ...unit.params, ...overrides }
     if (!Object.values(params).every(Number.isFinite)) throw new Error('Некоректні параметри шаблону')
+    if (Object.entries(overrides).every(([key, value]) => unit.params[key] === value)) return unit
     const resized = template.resize(unit, params)
     if (!resized.parts.every(isPartV2)) {
       throw new Error('Зміна габаритів залишає некоректні розміри деталі')

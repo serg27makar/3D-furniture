@@ -1,21 +1,30 @@
 import { create } from 'zustand'
 import { isPartV2, migrateProject } from '../domain/migrateProject'
 import { findCabinetShelfCenter, type CabinetParams } from '../domain/templates/cabinet'
+import { movePart, moveUnit, resizePartFace, resizeUnit, type PartFace, type PartSelection } from '../domain/transforms'
 import type { FurnitureProject, FurnitureProjectV2, FurnitureUnit, PartV2, Position, Selection } from '../domain/types'
-import { addUnit, duplicateUnit, moveUnit, projectEntityIds, removeUnit, reserveId, resizeUnit } from '../domain/units'
+import { addUnit, duplicateUnit, projectEntityIds, removeUnit, reserveId } from '../domain/units'
 import { isFinitePosition, validateDimensions } from '../domain/validation'
 import { createBoard, defaultMaterial, materials } from './factories'
+import { emptyHistory, recordChange, redo, undo, type DocumentSnapshot, type History } from './history'
 
-interface EditorState {
-  project: FurnitureProjectV2
-  selection: Selection
+interface EditorState extends DocumentSnapshot {
   error: string | null
   documentRevision: number
+  history: History
+  preview: DocumentSnapshot | null
+  beginPreview: () => void
+  commitPreview: () => void
+  cancelPreview: () => void
+  undo: () => void
+  redo: () => void
   loadCabinet: (params?: CabinetParams) => void
   addUnit: (templateId: string, params?: Record<string, number>) => void
   removeUnit: (unitId: string) => void
   duplicateUnit: (unitId: string) => void
   moveUnit: (unitId: string, position: Position) => void
+  movePart: (selection: PartSelection, position: Position) => void
+  resizePartFace: (selection: PartSelection, face: PartFace, delta: number) => void
   resizeUnit: (unitId: string, params: Record<string, number>) => void
   newProject: () => void
   addBoard: () => void
@@ -61,18 +70,65 @@ function selectionForUnit(unit: FurnitureUnit): Selection {
   return { type: 'unit', unitId: unit.id }
 }
 
-type DocumentUpdate = Partial<Pick<EditorState, 'project' | 'selection' | 'documentRevision'>>
+type DocumentUpdate = Partial<DocumentSnapshot> & { documentRevision?: number }
+
+function snapshot({ project, selection }: DocumentSnapshot): DocumentSnapshot {
+  return { project, selection }
+}
+
+function resetDocument(state: EditorState, project: FurnitureProjectV2): Partial<EditorState> {
+  return {
+    project,
+    selection: null,
+    error: null,
+    documentRevision: state.documentRevision + 1,
+    history: emptyHistory,
+    preview: null,
+  }
+}
 
 export const useEditorStore = create<EditorState>((set, get) => {
-  const perform = (command: (state: EditorState) => DocumentUpdate, errorMessage: string) => {
+  const perform = (
+    command: (state: EditorState) => DocumentUpdate,
+    errorMessage: string,
+    mode: 'document' | 'preview' = 'document',
+  ) => {
     set((state) => {
       try {
-        return { ...command(state), error: null }
+        const before = state.preview ?? snapshot(state)
+        // Each preview is evaluated against the same geometry, including face deltas.
+        const update = command(state.preview ? { ...state, ...before } : state)
+        const project = update.project ?? before.project
+        if (state.preview && mode === 'preview') return { project, error: null }
+
+        const selection = update.selection === undefined ? before.selection : update.selection
+        return {
+          ...update, project, selection, error: null, preview: null,
+          history: recordChange(state.history, before, { project, selection }),
+        }
       } catch (error) {
         return { error: error instanceof Error ? error.message : errorMessage }
       }
     })
   }
+
+  const navigateHistory = (direction: typeof undo) => set((state) => {
+    const result = direction(state.history)
+    const restored = result?.snapshot ?? state.preview
+    if (!restored) return state
+    return {
+      ...restored,
+      history: result?.history ?? state.history,
+      preview: null,
+      error: null,
+      documentRevision: state.documentRevision + 1,
+    }
+  })
+
+  const select = (resolve: (project: FurnitureProjectV2) => Selection) => set((state) => {
+    const project = state.preview?.project ?? state.project
+    return { project, selection: resolve(project), preview: null }
+  })
 
   const appendUnit = (
     command: (project: FurnitureProjectV2) => FurnitureProjectV2,
@@ -88,6 +144,15 @@ export const useEditorStore = create<EditorState>((set, get) => {
     selection: null,
     error: null,
     documentRevision: 0,
+    history: emptyHistory,
+    preview: null,
+    beginPreview: () => set((state) => state.preview ? state : { preview: snapshot(state) }),
+    commitPreview: () => set((state) => state.preview
+      ? { history: recordChange(state.history, state.preview, snapshot(state)), preview: null }
+      : state),
+    cancelPreview: () => set((state) => state.preview ? { ...state.preview, preview: null, error: null } : state),
+    undo: () => navigateHistory(undo),
+    redo: () => navigateHistory(redo),
     loadCabinet: (params) => appendUnit(
       (project) => addUnit(project, 'cabinet', params && { ...params }),
       // Retain shelf-first selection for legacy loadCabinet callers.
@@ -98,20 +163,30 @@ export const useEditorStore = create<EditorState>((set, get) => {
     ),
     addUnit: (templateId, params) => appendUnit((project) => addUnit(project, templateId, params)),
     duplicateUnit: (unitId) => appendUnit((project) => duplicateUnit(project, unitId)),
-    removeUnit: (unitId) => set(({ project, selection }) => ({
+    removeUnit: (unitId) => perform(({ project, selection }) => ({
       project: removeUnit(project, unitId),
       selection: selection?.unitId === unitId ? null : selection,
-      error: null,
-    })),
-    moveUnit: (unitId, position) => perform(({ project }) => ({ project: moveUnit(project, unitId, position) }), 'Не вдалося перемістити меблі'),
+    }), 'Не вдалося видалити меблі'),
+    moveUnit: (unitId, position) => perform(
+      ({ project }) => ({ project: moveUnit(project, unitId, position) }),
+      'Не вдалося перемістити меблі', 'preview',
+    ),
+    movePart: (selection, position) => perform(
+      ({ project }) => ({ project: movePart(project, selection, position) }),
+      'Не вдалося перемістити деталь', 'preview',
+    ),
+    resizePartFace: (selection, face, delta) => perform(
+      ({ project }) => ({ project: resizePartFace(project, selection, face, delta) }),
+      'Не вдалося змінити розміри деталі', 'preview',
+    ),
     resizeUnit: (unitId, params) => perform(({ project, selection, documentRevision }) => {
       const resized = resizeUnit(project, unitId, params)
       const selected = getSelectedPart(project, selection)
       const partRegenerated = selected !== undefined && selected !== getSelectedPart(resized, selection)
       return { project: resized, documentRevision: documentRevision + Number(partRegenerated) }
-    }, 'Не вдалося змінити габарити'),
-    newProject: () => set((state) => ({ project: emptyProject(), selection: null, error: null, documentRevision: state.documentRevision + 1 })),
-    addBoard: () => set(({ project }) => {
+    }, 'Не вдалося змінити габарити', 'preview'),
+    newProject: () => set((state) => resetDocument(state, emptyProject())),
+    addBoard: () => perform(({ project }) => {
       const { position, ...board } = createBoard()
       const id = reserveId(projectEntityIds(project), board.id)
       const part: PartV2 = {
@@ -121,9 +196,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
       return {
         project: { ...project, looseParts: [...project.looseParts, part] },
         selection: { type: 'part', partId: part.id },
-        error: null,
       }
-    }),
+    }, 'Не вдалося додати дошку'),
     addShelf: () => perform(({ project, selection }) => {
       const cabinets = project.units.filter((unit) => unit.templateId === 'cabinet')
       const cabinet = cabinets.find((unit) => unit.id === selection?.unitId) ?? cabinets.at(-1)
@@ -163,12 +237,12 @@ export const useEditorStore = create<EditorState>((set, get) => {
         selection: { type: 'part', unitId: cabinet.id, partId: id },
       }
     }, 'Не вдалося додати полицю'),
-    selectUnit: (unitId) => set(({ project }) => ({
-      selection: unitId !== null && project.units.some((unit) => unit.id === unitId) ? { type: 'unit', unitId } : null,
-    })),
-    selectPart: (partId, unitId) => set(({ project }) => {
-      if (partId === null || !getParts(project, unitId).some((part) => part.id === partId)) return { selection: null }
-      return { selection: unitId === undefined ? { type: 'part', partId } : { type: 'part', unitId, partId } }
+    selectUnit: (unitId) => select((project) =>
+      unitId !== null && project.units.some((unit) => unit.id === unitId) ? { type: 'unit', unitId } : null,
+    ),
+    selectPart: (partId, unitId) => select((project) => {
+      if (partId === null || !getParts(project, unitId).some((part) => part.id === partId)) return null
+      return unitId === undefined ? { type: 'part', partId } : { type: 'part', unitId, partId }
     }),
     updateSelected: (patch) => perform(({ project, selection }) => {
       const current = getSelectedPart(project, selection)
@@ -179,14 +253,13 @@ export const useEditorStore = create<EditorState>((set, get) => {
       }
       const parts = getParts(project, selection.unitId).map((part) => part.id === current.id ? updated : part)
       return { project: replaceParts(project, parts, selection.unitId) }
-    }, 'Некоректне значення'),
-    deleteSelected: () => {
-      const { project, selection, removeUnit } = get()
-      if (!selection) return
-      if (selection.type === 'unit') return removeUnit(selection.unitId)
+    }, 'Некоректне значення', 'preview'),
+    deleteSelected: () => perform(({ project, selection }) => {
+      if (!selection) return {}
+      if (selection.type === 'unit') return { project: removeUnit(project, selection.unitId), selection: null }
       const parts = getParts(project, selection.unitId).filter((part) => part.id !== selection.partId)
-      set({ project: replaceParts(project, parts, selection.unitId), selection: null, error: null })
-    },
+      return { project: replaceParts(project, parts, selection.unitId), selection: null }
+    }, 'Не вдалося видалити вибраний об’єкт'),
     setSelectedMaterial: (materialId) => {
       const { selection, updateSelected } = get()
       if (selection?.type !== 'part') return
@@ -194,11 +267,13 @@ export const useEditorStore = create<EditorState>((set, get) => {
       if (!material) return set({ error: 'Матеріал не знайдено' })
       updateSelected({ material })
     },
-    replaceProject: (project) => perform((state) => ({
-      project: migrateProject(project),
-      selection: null,
-      documentRevision: state.documentRevision + 1,
-    }), 'Не вдалося відкрити проєкт'),
+    replaceProject: (project) => set((state) => {
+      try {
+        return resetDocument(state, migrateProject(project))
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : 'Не вдалося відкрити проєкт' }
+      }
+    }),
     setError: (error) => set({ error }),
   }
 })
