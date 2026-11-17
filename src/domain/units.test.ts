@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parseProjectV2, serializeProject } from '../persistence/projectFile'
 import { migrateProject } from './migrateProject'
+import { createCabinetTemplate } from './templates/cabinet'
 import { getTemplate } from './templates/registry'
 import type { FurnitureProjectV2, FurnitureUnit, PartV2 } from './types'
 import { addUnit, duplicateUnit, moveUnit, removeUnit, resizeUnit } from './units'
@@ -53,6 +54,57 @@ describe('unit commands', () => {
     expect(parseProjectV2(serializeProject(project))).toEqual({ ok: true, project })
   })
 
+  it('places the lowest stock shelf above the plinth at the minimum fitting height', () => {
+    const [unit] = addUnit(empty, 'cabinet', { height: 72 }).units
+    const shelf = partWithRole(unit, 'shelf-1')
+    const plinth = partWithRole(unit, 'plinth')
+    const top = partWithRole(unit, 'top')
+    expect(shelf.localPosition.y - shelf.dimensions.height / 2).toBe(plinth.localPosition.y + plinth.dimensions.height / 2)
+    expect(shelf.localPosition.y + shelf.dimensions.height / 2).toBe(top.localPosition.y - top.dimensions.height / 2)
+    expect(() => addUnit(empty, 'cabinet', { height: 71.9 })).toThrow(/полиц|полиць/i)
+  })
+
+  it('rejects a high shelf count even when the cabinet has room for it', () => {
+    expect(() => addUnit(empty, 'cabinet', { height: 10000, shelfCount: 101 })).toThrow(/100/)
+  })
+
+  it('resizes stock shelves to fit at the boundary and restores proportional gaps on expansion', () => {
+    const project = addUnit(empty, 'cabinet', { shelfCount: 2 })
+    const [cabinet] = project.units
+    expect(() => resizeUnit(project, cabinet.id, { height: 89.9 })).toThrow(/полиц|полиць/i)
+
+    const squeezed = resizeUnit(project, cabinet.id, { height: 90 })
+    expect(squeezed.units[0].parts.filter((part) => part.kind === 'shelf').map((part) => part.localPosition.y)).toEqual([45, 63])
+    const expanded = resizeUnit(squeezed, cabinet.id, { height: 120 })
+    expect(expanded.units[0].parts.filter((part) => part.kind === 'shelf').map((part) => part.localPosition.y)).toEqual([55, 83])
+  })
+
+  it('retains stock clearance checks after changing to an exact fractional panel thickness', () => {
+    const project = addUnit(empty, 'cabinet')
+    const [cabinet] = project.units
+    const thinner = resizeUnit(project, cabinet.id, { panelThickness: 0.1 })
+    expect(() => resizeUnit(thinner, cabinet.id, { height: 0.39 })).toThrow(/полиц|полиць/i)
+  })
+
+  it('rejects a newly supplied unsafe shelf count during resize', () => {
+    const project = addUnit(empty, 'cabinet')
+    expect(() => resizeUnit(project, project.units[0].id, { shelfCount: 1e100 })).toThrow(/полиц|полиць/i)
+  })
+
+  it('opens a legacy intersection as saved and permits edits that leave the intersection in place', () => {
+    const legacy = createCabinetTemplate({ width: 800, height: 60, depth: 420, panelThickness: 18, shelfCount: 1 })
+    const project = migrateProject(legacy)
+    const [cabinet] = project.units
+    const savedShelf = legacy.parts.find((part) => part.kind === 'shelf')!
+    expect(savedShelf.position.y).toBe(30)
+    expect(partWithRole(cabinet, 'shelf-1').localPosition).toEqual(savedShelf.position)
+    const resized = resizeUnit(project, cabinet.id, { width: 810 })
+    expect(partWithRole(resized.units[0], 'shelf-1')).toMatchObject({
+      localPosition: { y: 30 },
+      dimensions: { width: 774 },
+    })
+  })
+
   it('uses the nearest deterministic position with 100 mm clearance around units and loose parts', () => {
     const project = addUnit(empty, 'cabinet')
     const loosePart = {
@@ -65,6 +117,14 @@ describe('unit commands', () => {
     expect(addUnit(project, 'cabinet').units[1].position).toEqual({ x: 0, y: 0, z: 520 })
     expect(addUnit(scene, 'cabinet').units[1].position).toEqual({ x: 0, y: 0, z: -520 })
     expect(addUnit(scene, 'cabinet').units[1].position).toEqual(addUnit(scene, 'cabinet').units[1].position)
+  })
+
+  it('places new and duplicated units on the nearest 10 mm grid point with enough clearance', () => {
+    const scene = addUnit(empty, 'cabinet', { depth: 421.5 })
+    expect(addUnit(scene, 'cabinet').units[1].position).toEqual({ x: 0, y: 0, z: 530 })
+    const [source] = scene.units
+    const moved = moveUnit(scene, source.id, { x: 23.25, y: 13, z: 0 })
+    expect(duplicateUnit(moved, source.id).units[1].position).toEqual({ x: 20, y: 13, z: 530 })
   })
 
   it('duplicates edited geometry, materials and edge banding with fresh identifiers and nested copies', () => {

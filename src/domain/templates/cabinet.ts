@@ -12,18 +12,45 @@ export interface CabinetParams {
 
 export const cabinetName = 'Тумбочка'
 const cabinetMaterial = Object.freeze({ ...defaultMaterial })
+const maxGeneratedShelves = 100
 type CabinetPart = Omit<PartV2, 'id'>
 
-export function validateCabinetParams(params: Readonly<Record<string, number>>): void {
-  const { width, height, depth, panelThickness: t, shelfCount } = params
-  if (!validateDimensions({ width, height, depth }).ok || !Number.isFinite(t) || t <= 0 || !Number.isInteger(shelfCount) || shelfCount < 0) {
+function validateCabinetDimensions(params: Readonly<Record<string, number>>): void {
+  const { width, height, depth, panelThickness: t } = params
+  if (!validateDimensions({ width, height, depth }).ok || !Number.isFinite(t) || t <= 0) {
     throw new Error('Некоректні параметри тумбочки')
   }
   if (width <= t * 2 || height <= t * 2 || depth <= t) throw new Error('Панелі не залишають внутрішнього простору')
 }
 
-export function generateCabinetParts(params: Readonly<Record<string, number>>): CabinetPart[] {
-  validateCabinetParams(params)
+function validateShelfCount(shelfCount: number): void {
+  if (!Number.isSafeInteger(shelfCount) || shelfCount < 0 || shelfCount > maxGeneratedShelves) {
+    throw new Error(`Вкажіть цілу кількість полиць від 0 до ${maxGeneratedShelves}`)
+  }
+}
+
+function freeShelfHeight(params: Readonly<Record<string, number>>, shelfCount: number): number {
+  // Two thicknesses below the shelves (bottom and plinth), one for the top.
+  return params.height - (3 + shelfCount) * params.panelThickness
+}
+
+function validateShelfOpening(params: Readonly<Record<string, number>>, shelfCount: number): void {
+  if (freeShelfHeight(params, shelfCount) < 0) {
+    throw new Error('Недостатньо місця над цоколем. Збільште висоту або зменште кількість полиць чи товщину панелей')
+  }
+}
+
+export function validateCabinetParams(params: Readonly<Record<string, number>>): void {
+  validateCabinetDimensions(params)
+  validateShelfCount(params.shelfCount)
+  validateShelfOpening(params, params.shelfCount)
+}
+
+function minimumShelfCenter(thickness: number, index: number): number {
+  return (2.5 + index) * thickness
+}
+
+function generateParts(params: Readonly<Record<string, number>>, shelfCenter: (index: number) => number): CabinetPart[] {
   const { width, height, depth, panelThickness: t, shelfCount } = params
   const part = (role: string, name: string, kind: PartV2['kind'], thicknessAxis: Axis,
     x: number, y: number, z: number, w: number, h: number, d: number): CabinetPart => ({
@@ -44,26 +71,40 @@ export function generateCabinetParts(params: Readonly<Record<string, number>>): 
     part('plinth', 'Цоколь', 'panel', 'z', 0, t * 1.5, depth / 2 - t / 2, innerWidth, t, t),
   ]
   for (let index = 0; index < shelfCount; index += 1) {
-    const proportion = (index + 1) / (shelfCount + 1)
-    const y = t + innerHeight * proportion
-    parts.push(part(`shelf-${index + 1}`, `Полиця ${index + 1}`, 'shelf', 'y', 0, y, t / 2, innerWidth, t, depth - t))
+    parts.push(part(`shelf-${index + 1}`, `Полиця ${index + 1}`, 'shelf', 'y', 0, shelfCenter(index), t / 2, innerWidth, t, depth - t))
   }
   return parts
 }
 
+export function generateCabinetParts(params: Readonly<Record<string, number>>): CabinetPart[] {
+  validateCabinetParams(params)
+  const { panelThickness: t, shelfCount } = params
+  const freeHeight = freeShelfHeight(params, shelfCount)
+  return generateParts(params, (index) => minimumShelfCenter(t, index) + freeHeight * ((index + 1) / (shelfCount + 1)))
+}
+
+function generateLegacyParts(params: Readonly<Record<string, number>>): CabinetPart[] {
+  validateCabinetDimensions(params)
+  const { height, panelThickness: t, shelfCount } = params
+  validateShelfCount(shelfCount)
+  return generateParts(params, (index) => t + (height - 2 * t) * ((index + 1) / (shelfCount + 1)))
+}
+
 function adjustGeometry(part: PartV2, previous: CabinetPart, next: CabinetPart): PartV2 {
   const { localPosition, dimensions, material } = part
+  const preserveOffset = (value: number, oldNominal: number, newNominal: number) =>
+    value === oldNominal ? newNominal : value + (newNominal - oldNominal)
   return {
     ...part,
     localPosition: {
-      x: localPosition.x + (next.localPosition.x - previous.localPosition.x),
-      y: localPosition.y + (next.localPosition.y - previous.localPosition.y),
-      z: localPosition.z + (next.localPosition.z - previous.localPosition.z),
+      x: preserveOffset(localPosition.x, previous.localPosition.x, next.localPosition.x),
+      y: preserveOffset(localPosition.y, previous.localPosition.y, next.localPosition.y),
+      z: preserveOffset(localPosition.z, previous.localPosition.z, next.localPosition.z),
     },
     dimensions: {
-      width: dimensions.width + (next.dimensions.width - previous.dimensions.width),
-      height: dimensions.height + (next.dimensions.height - previous.dimensions.height),
-      depth: dimensions.depth + (next.dimensions.depth - previous.dimensions.depth),
+      width: preserveOffset(dimensions.width, previous.dimensions.width, next.dimensions.width),
+      height: preserveOffset(dimensions.height, previous.dimensions.height, next.dimensions.height),
+      depth: preserveOffset(dimensions.depth, previous.dimensions.depth, next.dimensions.depth),
     },
     material: material.thickness === previous.material.thickness
       ? { ...material, thickness: next.material.thickness }
@@ -71,10 +112,53 @@ function adjustGeometry(part: PartV2, previous: CabinetPart, next: CabinetPart):
   }
 }
 
+function stockShelfCenters(
+  unit: FurnitureUnit,
+  shelves: PartV2[],
+  structure: Map<string, CabinetPart>,
+  params: Record<string, number>,
+): Map<string, number> | undefined {
+  const { panelThickness: oldThickness } = unit.params
+  const oldFreeHeight = freeShelfHeight(unit.params, shelves.length)
+  if (oldFreeHeight < 0 || shelves.length > maxGeneratedShelves) return
+
+  // Treat changes to the opening or intersecting shelves as an edited layout.
+  for (const role of ['plinth', 'top']) {
+    const nominal = structure.get(role)!
+    const actual = unit.parts.find((part) => part.role === role)
+    if (actual?.kind !== nominal.kind || actual.localPosition.y !== nominal.localPosition.y
+      || actual.dimensions.height !== nominal.dimensions.height) return
+  }
+
+  const stockShelf = structure.get('shelf-1')!
+  const ordered = [...shelves].sort((left, right) => left.localPosition.y - right.localPosition.y)
+  const offsets: number[] = []
+  for (const [index, shelf] of ordered.entries()) {
+    const offset = shelf.localPosition.y - minimumShelfCenter(oldThickness, index)
+    if (!/^shelf-[1-9]\d*$/.test(shelf.role) || shelf.thicknessAxis !== 'y'
+      || shelf.dimensions.height !== oldThickness || shelf.dimensions.width !== stockShelf.dimensions.width
+      || shelf.dimensions.depth !== stockShelf.dimensions.depth || shelf.localPosition.x !== stockShelf.localPosition.x
+      || shelf.localPosition.z !== stockShelf.localPosition.z
+      || offset < (offsets[index - 1] ?? 0) || offset > oldFreeHeight) return
+    offsets.push(offset)
+  }
+
+  validateShelfOpening(params, shelves.length)
+  const freeHeight = freeShelfHeight(params, shelves.length)
+  return new Map(ordered.map((shelf, index) => {
+    if (oldFreeHeight === freeHeight && oldThickness === params.panelThickness) return [shelf.id, shelf.localPosition.y]
+    const proportion = oldFreeHeight > 0 ? offsets[index] / oldFreeHeight : (index + 1) / (shelves.length + 1)
+    const y = minimumShelfCenter(params.panelThickness, index) + freeHeight * proportion
+    return [shelf.id, y]
+  }))
+}
+
 export function resizeCabinet(unit: FurnitureUnit, params: Record<string, number>): Pick<FurnitureUnit, 'parts' | 'params'> {
+  if (params.shelfCount !== unit.params.shelfCount) validateShelfCount(params.shelfCount)
+
   // Compare nominal geometry to preserve edits in the parts owned by this instance.
-  const previousParts = generateCabinetParts({ ...unit.params, shelfCount: 1 })
-  const nextParts = generateCabinetParts({ ...params, shelfCount: 1 })
+  const previousParts = generateLegacyParts({ ...unit.params, shelfCount: 1 })
+  const nextParts = generateLegacyParts({ ...params, shelfCount: 1 })
   const previousByRole = new Map(previousParts.map((part) => [part.role, part]))
   const nextByRole = new Map(nextParts.map((part) => [part.role, part]))
   const previousShelf = previousByRole.get('shelf-1')!
@@ -83,17 +167,17 @@ export function resizeCabinet(unit: FurnitureUnit, params: Record<string, number
   const newThickness = params.panelThickness
   const oldOpening = unit.params.height - 2 * oldThickness
   const newOpening = params.height - 2 * newThickness
-  let shelfCount = 0
+  const shelves = unit.parts.filter((part) => part.kind === 'shelf')
+  const stockCenters = stockShelfCenters(unit, shelves, previousByRole, params)
 
   const parts = unit.parts.map((part) => {
     if (part.kind === 'shelf') {
-      shelfCount += 1
       const proportion = (part.localPosition.y - oldThickness) / oldOpening
-      const y = oldOpening === newOpening && oldThickness === newThickness
+      const editedY = oldOpening === newOpening && oldThickness === newThickness
         ? part.localPosition.y
         : newThickness + proportion * newOpening
       const resized = /^shelf-[1-9]\d*$/.test(part.role) ? adjustGeometry(part, previousShelf, nextShelf) : part
-      return { ...resized, localPosition: { ...resized.localPosition, y } }
+      return { ...resized, localPosition: { ...resized.localPosition, y: stockCenters?.get(part.id) ?? editedY } }
     }
 
     const previous = previousByRole.get(part.role)
@@ -102,11 +186,11 @@ export function resizeCabinet(unit: FurnitureUnit, params: Record<string, number
       ? adjustGeometry(part, previous, next)
       : part
   })
-  return { parts, params: { ...params, shelfCount } }
+  return { parts, params: { ...params, shelfCount: shelves.length } }
 }
 
 export function createCabinetTemplate(params: CabinetParams): FurnitureProject {
-  const parts = generateCabinetParts({ ...params }).map(({ role, name, kind, localPosition, dimensions, material }) => ({
+  const parts = generateLegacyParts({ ...params }).map(({ role, name, kind, localPosition, dimensions, material }) => ({
     id: `cabinet-${role}`,
     name, kind, position: localPosition, dimensions, material,
   }))

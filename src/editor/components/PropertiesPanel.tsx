@@ -64,6 +64,8 @@ export function PropertiesPanel() {
   if (!selected) return <aside className="panel properties empty"><div><h2>Властивості</h2><p>Виберіть меблеву одиницю або деталь.</p></div></aside>
 
   const dimension = (key: 'width' | 'height' | 'depth') => (value: number) => update({ dimensions: { ...selected.dimensions, [key]: value } })
+  const currentMaterial = selected.material
+  const hasLibraryMaterial = materials.some((material) => material.id === currentMaterial.id)
   return (
     <aside className="panel properties">
       <h2>Властивості</h2>
@@ -75,7 +77,17 @@ export function PropertiesPanel() {
       </fieldset>
       <PositionFields key={`${selected.id}-${documentRevision}`} position={selected.localPosition}
         onChange={(localPosition) => update({ localPosition })} />
-      <fieldset><legend>Матеріал</legend><div className="material-row"><span style={{ background: selected.material.color }} /><label>Матеріал<select aria-label="Матеріал" value={selected.material.id} onChange={(event) => setMaterial(event.target.value)}>{materials.map((material) => <option key={material.id} value={material.id}>{material.name}</option>)}</select></label></div></fieldset>
+      <fieldset><legend>Матеріал</legend>
+        <div className="material-row">
+          <span style={{ background: currentMaterial.color }} />
+          <label>Матеріал
+            <select aria-label="Матеріал" value={currentMaterial.id} onChange={(event) => setMaterial(event.target.value)}>
+              {!hasLibraryMaterial && <option value={currentMaterial.id}>{currentMaterial.name}</option>}
+              {materials.map((material) => <option key={material.id} value={material.id}>{material.name}</option>)}
+            </select>
+          </label>
+        </div>
+      </fieldset>
       <button className="button danger wide" onClick={remove}>Видалити деталь</button>
     </aside>
   )

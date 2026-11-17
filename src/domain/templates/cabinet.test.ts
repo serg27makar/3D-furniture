@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createCabinetTemplate, generateCabinetParts } from './cabinet'
+import { createCabinetTemplate, generateCabinetParts, validateCabinetParams } from './cabinet'
 
 describe('createCabinetTemplate', () => {
   it('creates the default 800 × 900 × 420 cabinet with one shelf', () => {
@@ -32,6 +32,11 @@ describe('createCabinetTemplate', () => {
 })
 
 describe('generateCabinetParts', () => {
+  it('rejects unsafe integer shelf counts during validation before generating parts', () => {
+    expect(() => validateCabinetParams({ width: 800, height: 1e110, depth: 420, panelThickness: 18, shelfCount: 1e100 }))
+      .toThrow(/полиц|полиць/i)
+  })
+
   it('keeps shelf positions finite when a tall opening times the shelf index would overflow', () => {
     const parts = generateCabinetParts({ width: 800, height: 1e308, depth: 420, panelThickness: 18, shelfCount: 2 })
     const shelves = parts.filter((part) => part.kind === 'shelf')

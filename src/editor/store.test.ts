@@ -35,6 +35,17 @@ describe('editor store edge cases', () => {
     expect(cabinet.parts.filter((part) => part.kind === 'shelf')).toHaveLength(2)
   })
 
+  it('keeps the document and selection intact after rejecting too many generated shelves', () => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet')
+    const before = useEditorStore.getState()
+    store.loadCabinet({ width: 800, height: 10000, depth: 420, panelThickness: 18, shelfCount: 101 })
+    const after = useEditorStore.getState()
+    expect(after.project).toBe(before.project)
+    expect(after.selection).toBe(before.selection)
+    expect(after.error).toMatch(/100/)
+  })
+
   it('selects added and duplicated units and clears a selected child when its unit is removed', () => {
     const store = useEditorStore.getState()
     store.addUnit('cabinet')

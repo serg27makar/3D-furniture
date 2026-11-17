@@ -41,6 +41,27 @@ describe('App', () => {
     expect(useEditorStore.getState().project.looseParts).toHaveLength(0)
   })
 
+  it('shows the exact custom material on an imported part and lets the user select the first built-in material', async () => {
+    const user = userEvent.setup()
+    const store = useEditorStore.getState()
+    const material = { id: 'custom-finish', name: 'Олійне покриття', color: '#654321', thickness: 27 }
+    const board = {
+      id: 'board', name: 'Імпортована дошка', kind: 'board' as const,
+      position: { x: 0, y: 30, z: 0 }, dimensions: { width: 250, height: 27, depth: 100 }, material,
+    }
+    store.replaceProject({ version: 1, name: 'Імпорт', parts: [board] })
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: board.name }))
+
+    const select = screen.getByRole('combobox', { name: 'Матеріал' })
+    expect(select).toHaveValue(material.id)
+    expect((within(select).getByRole('option', { name: material.name }) as HTMLOptionElement).selected).toBe(true)
+    expect(useEditorStore.getState().project.looseParts[0].material).toEqual(material)
+    await user.selectOptions(select, 'oak-board-18')
+    expect(select).toHaveValue('oak-board-18')
+    expect(useEditorStore.getState().project.looseParts[0].material.id).toBe('oak-board-18')
+  })
+
   it('adds a second standard cabinet after editing the first one', async () => {
     const user = userEvent.setup()
     render(<App />)
@@ -68,7 +89,7 @@ describe('App', () => {
     const before = useEditorStore.getState()
     const [cabinet] = before.project.units
     expect(screen.getByRole('spinbutton', { name: 'Ширина, мм' })).toHaveValue(764)
-    expect(screen.getByRole('spinbutton', { name: 'Y, мм' })).toHaveValue(450)
+    expect(screen.getByRole('spinbutton', { name: 'Y, мм' })).toHaveValue(459)
 
     act(() => before.resizeUnit(cabinet.id, { width: 900, height: 1200 }))
 
@@ -76,10 +97,10 @@ describe('App', () => {
     expect(after.selection).toEqual(before.selection)
     expect(after.project.units[0].parts.find((part) => part.role === 'shelf-1')).toMatchObject({
       dimensions: { width: 864 },
-      localPosition: { y: 600 },
+      localPosition: { y: 609 },
     })
     expect(screen.getByRole('spinbutton', { name: 'Ширина, мм' })).toHaveValue(864)
-    expect(screen.getByRole('spinbutton', { name: 'Y, мм' })).toHaveValue(600)
+    expect(screen.getByRole('spinbutton', { name: 'Y, мм' })).toHaveValue(609)
   })
 
   it('moves and resizes the selected unit independently of the next template insertion', async () => {

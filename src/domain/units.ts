@@ -4,6 +4,7 @@ import type { FurnitureProjectV2, FurnitureUnit, PartV2, Position } from './type
 import { isFinitePosition } from './validation'
 
 const placementClearance = 100
+const placementGrid = 10
 const origin = { x: 0, y: 0, z: 0 }
 type Footprint = { minX: number; maxX: number; minZ: number; maxZ: number }
 
@@ -56,18 +57,19 @@ function footprint(parts: Omit<PartV2, 'id'>[], offset: Position): Footprint | u
 }
 
 function nearestFreeZ(blocked: Footprint[], x: number, anchorZ: number): number {
+  const snappedZ = Math.round(anchorZ / placementGrid) * placementGrid
   let minZ = -Infinity
   let maxZ = -Infinity
   for (const obstacle of blocked) {
     if (x <= obstacle.minX || x >= obstacle.maxX) continue
     if (obstacle.minZ >= maxZ) {
-      if (minZ < anchorZ && anchorZ < maxZ) break
-      if (obstacle.minZ >= anchorZ) return anchorZ
+      if (minZ < snappedZ && snappedZ < maxZ) break
+      if (obstacle.minZ >= snappedZ) return snappedZ
       minZ = obstacle.minZ
     }
     maxZ = Math.max(maxZ, obstacle.maxZ)
   }
-  if (minZ >= anchorZ || maxZ <= anchorZ) return anchorZ
+  if (minZ >= snappedZ || maxZ <= snappedZ) return snappedZ
   return anchorZ - minZ < maxZ - anchorZ ? minZ : maxZ
 }
 
@@ -76,7 +78,10 @@ function findFreePosition(project: FurnitureProjectV2, parts: PartV2[], sourcePo
   const obstacles = project.units.map((unit) => footprint(unit.parts, unit.position))
     .filter((bounds) => bounds !== undefined)
     .concat(project.looseParts.map((part) => partFootprint(part, origin)))
-  if (!localBounds || obstacles.length === 0) return { ...(sourcePosition ?? origin) }
+  if (!localBounds || obstacles.length === 0) {
+    const { x, y, z } = sourcePosition ?? origin
+    return { x: Math.round(x / placementGrid) * placementGrid, y, z: Math.round(z / placementGrid) * placementGrid }
+  }
 
   const scene = obstacles.reduce(union)
   const anchor = sourcePosition ?? {
@@ -85,15 +90,16 @@ function findFreePosition(project: FurnitureProjectV2, parts: PartV2[], sourcePo
     z: Math.min(scene.maxZ, Math.max(scene.minZ, origin.z)),
   }
 
-  // Convert furniture bounds into forbidden positions for the new unit's origin.
-  // The nearest free point is at the anchor or on a boundary of these rectangles.
+  // Snap the padded rectangle edges outward. This excludes the same grid points
+  // as the exact bounds and finds the nearest free one without scanning empty cells.
   const blocked = obstacles.map((bounds) => ({
-    minX: bounds.minX - localBounds.maxX - placementClearance,
-    maxX: bounds.maxX - localBounds.minX + placementClearance,
-    minZ: bounds.minZ - localBounds.maxZ - placementClearance,
-    maxZ: bounds.maxZ - localBounds.minZ + placementClearance,
+    minX: Math.floor((bounds.minX - localBounds.maxX - placementClearance) / placementGrid) * placementGrid,
+    maxX: Math.ceil((bounds.maxX - localBounds.minX + placementClearance) / placementGrid) * placementGrid,
+    minZ: Math.floor((bounds.minZ - localBounds.maxZ - placementClearance) / placementGrid) * placementGrid,
+    maxZ: Math.ceil((bounds.maxZ - localBounds.minZ + placementClearance) / placementGrid) * placementGrid,
   })).sort((a, b) => a.minZ - b.minZ)
-  const xs = new Set([anchor.x, ...blocked.flatMap((bounds) => [bounds.maxX, bounds.minX])])
+  const snappedX = Math.round(anchor.x / placementGrid) * placementGrid
+  const xs = new Set([snappedX, ...blocked.flatMap((bounds) => [bounds.maxX, bounds.minX])])
   let best: Position | undefined
   let shortestDistance = Infinity
   for (const x of xs) {
@@ -169,7 +175,6 @@ export function resizeUnit(project: FurnitureProjectV2, unitId: string, override
     if (!template) throw new Error('Шаблон меблів недоступний')
     const params = { ...unit.params, ...overrides }
     if (!Object.values(params).every(Number.isFinite)) throw new Error('Некоректні параметри шаблону')
-    template.validate(params)
     const resized = template.resize(unit, params)
     if (!resized.parts.every(isPartV2)) {
       throw new Error('Зміна габаритів залишає некоректні розміри деталі')
