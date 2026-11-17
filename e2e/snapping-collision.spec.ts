@@ -31,6 +31,7 @@ async function openProject(page: Page, scene: ReturnType<typeof project>) {
       const center = toScreen(x, y, z)
       const image = await page.screenshot({
         clip: { x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius },
+        style: '.snap-feedback-label { visibility: hidden }',
       })
       return page.evaluate(async ({ png, color }) => {
         const image = new Image()
@@ -114,6 +115,23 @@ test('places a loose board in an empty cabinet compartment without a collision w
   await page.mouse.up()
   await expect(x).toHaveValue('130')
   await expect(page.getByText(/Перетин .* мм/)).toBeHidden()
+})
+
+test('outlines the captured stop while the moving board still touches a larger support', async ({ page }) => {
+  const moving = board('Sliding board', at(0, 450, 0), 200, 100, 200)
+  const support = board('Wide support', at(0, 350, 0), 1000, 100, 300)
+  const stop = board('Narrow stop', at(303, 475, 0), 100, 50, 100)
+  const viewport = await openProject(page, project([moving, support, stop]))
+  await selectBoard(page, moving.name)
+  await viewport.move(0.26, 0.45, 0)
+  await page.mouse.down()
+  await viewport.move(0.405, 0.45, 0)
+  await expect(page.getByLabel('X, мм', { exact: true })).toHaveValue('153')
+  await expect(page.getByText('Впритул', { exact: true })).toBeVisible()
+  const green: [number, number, number] = [103, 230, 165]
+  await expect.poll(() => viewport.painted(green, 0.253, 0.5, 0.045, 5)).toBeGreaterThan(0)
+  expect(await viewport.painted(green, 0.07, 0.4, 0.1, 5)).toBe(0)
+  await page.mouse.up()
 })
 
 test('retains an off-grid face resize and its contact when the pointer overshoots', async ({ page }) => {

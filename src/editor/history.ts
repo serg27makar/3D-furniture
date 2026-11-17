@@ -3,6 +3,7 @@ import type { FurnitureProjectV2, Selection } from '../domain/types'
 export interface DocumentSnapshot {
   project: FurnitureProjectV2
   selection: Selection
+  collisionSelections: readonly NonNullable<Selection>[]
 }
 
 interface HistoryEntry {

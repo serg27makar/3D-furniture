@@ -20,7 +20,6 @@ interface EditorState extends DocumentSnapshot {
   history: History
   faceSnap: boolean
   setFaceSnap: (enabled: boolean) => void
-  collisionSelection: Selection
   preview: (DocumentSnapshot & { token: PreviewToken; pointerTransform?: PointerTransform; snap?: FaceCandidate }) | null
   beginPreview: (pointerTransform?: PointerTransform) => PreviewToken
   commitPreview: (token: PreviewToken) => void
@@ -80,8 +79,20 @@ function selectionForUnit(unit: FurnitureUnit): Selection {
   return { type: 'unit', unitId: unit.id }
 }
 
-function snapshot({ project, selection }: DocumentSnapshot): DocumentSnapshot {
-  return { project, selection }
+function snapshot({ project, selection, collisionSelections }: DocumentSnapshot): DocumentSnapshot {
+  return { project, selection, collisionSelections }
+}
+
+function unresolvedCollisions(
+  project: FurnitureProjectV2, tracked: DocumentSnapshot['collisionSelections'], latest: Selection = null,
+): DocumentSnapshot['collisionSelections'] {
+  // The most recent unresolved pointer commit supplies the notice and its highlighted region.
+  const candidates = latest ? [latest, ...tracked.filter((selection) =>
+    selection.unitId !== latest.unitId || selection.type !== latest.type
+    || (selection.type === 'part' && latest.type === 'part' && selection.partId !== latest.partId))] : tracked
+  const unresolved = candidates.filter((selection) =>
+    analyzePlacement(project, selection).some(({ relation }) => relation.kind === 'interference'))
+  return unresolved.length === candidates.length ? candidates : unresolved
 }
 
 function revisionAfterEdit(state: EditorState, committedChange = false): number {
@@ -97,7 +108,7 @@ function resetDocument(state: EditorState, project: FurnitureProjectV2): Partial
     documentRevision: state.documentRevision + 1,
     history: emptyHistory,
     preview: null,
-    collisionSelection: null,
+    collisionSelections: [],
   }
 }
 
@@ -123,10 +134,13 @@ export const useEditorStore = create<EditorState>((set, get) => {
         }
 
         const selection = update.selection === undefined ? before.selection : update.selection
-        const history = recordChange(state.history, before, { project, selection })
+        const collisionSelections = project === before.project ? before.collisionSelections
+          : unresolvedCollisions(project, before.collisionSelections)
+        const after = { project, selection, collisionSelections }
+        const history = recordChange(state.history, before, after)
         accepted = true
         return {
-          project, selection, error: null, preview: null, history,
+          ...after, error: null, preview: null, history,
           documentRevision: revisionAfterEdit(state, history !== state.history),
         }
       } catch (error) {
@@ -152,9 +166,9 @@ export const useEditorStore = create<EditorState>((set, get) => {
   })
 
   const select = (resolve: (project: FurnitureProjectV2) => Selection) => set((state) => {
-    const project = state.preview?.project ?? state.project
+    const before = snapshot(state.preview ?? state)
     return {
-      project, selection: resolve(project), preview: null,
+      ...before, selection: resolve(before.project), preview: null,
       documentRevision: revisionAfterEdit(state),
     }
   })
@@ -177,7 +191,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
     history: emptyHistory,
     faceSnap: true,
     setFaceSnap: (faceSnap) => set({ faceSnap }),
-    collisionSelection: null,
+    collisionSelections: [],
     preview: null,
     beginPreview: (pointerTransform) => {
       const token = Symbol()
@@ -192,13 +206,16 @@ export const useEditorStore = create<EditorState>((set, get) => {
     },
     commitPreview: (token) => set((state) => {
       if (!state.preview || state.preview.token !== token) return state
-      const history = recordChange(state.history, snapshot(state.preview), snapshot(state))
-      const changed = history !== state.history
-      const hasCollision = changed && state.preview.pointerTransform && state.selection
-        && analyzePlacement(state.project, state.selection).some(({ relation }) => relation.kind === 'interference')
+      const before = snapshot(state.preview)
+      const { project, selection } = state
+      const changed = project !== before.project
+      const collisionSelections = changed
+        ? unresolvedCollisions(project, before.collisionSelections, state.preview.pointerTransform ? selection : null)
+        : before.collisionSelections
+      const history = recordChange(state.history, before, { project, selection, collisionSelections })
       return {
         history, preview: null,
-        collisionSelection: hasCollision ? state.selection : state.collisionSelection,
+        collisionSelections,
         documentRevision: revisionAfterEdit(state, changed),
       }
     }),

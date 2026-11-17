@@ -1,4 +1,4 @@
-import type { Position } from '../domain/types'
+import type { Position, Selection } from '../domain/types'
 import { axes, roundoff, type Aabb } from '../geometry/aabb'
 import type { PlacementRelation } from '../geometry/relations'
 import type { FaceCandidate } from '../geometry/snapping'
@@ -18,6 +18,14 @@ const yellow = '#f4d35e'
 const red = '#ff5e74'
 const formatDistance = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 2, useGrouping: false })
 const distanceLabel = (distance: number) => distance < 0.01 ? '<0,01' : formatDistance.format(distance)
+
+function samePart(a: Extract<Selection, { type: 'part' }>, b: Extract<Selection, { type: 'part' }>): boolean {
+  return a.partId === b.partId && a.unitId === b.unitId
+}
+
+function contactFeedback(area: Aabb): PlacementFeedback {
+  return { kind: 'contact', color: green, label: 'Впритул', area }
+}
 
 function unchangedJoint({ moving, target, relation }: PlacementRelation, baseline: readonly PlacementRelation[]): boolean {
   const owner = moving.selection.unitId
@@ -76,6 +84,21 @@ export function getFeedbackModel(
   const interference = getInterferenceFeedback(relations)
   if (interference) return interference
 
+  if (snap?.kind === 'contact') {
+    const { axis, movingSide, targetSide } = snap
+    // Opposing faces have complementary sides. The relation reports the moving side.
+    if (targetSide === movingSide) return
+    for (const { relation, moving, target } of relations) {
+      if (relation.kind !== 'contact' || relation.contact.kind !== 'face') continue
+      const { contact } = relation
+      if (contact.axis === axis && contact.movingSide === movingSide
+        && samePart(moving.selection, snap.moving.selection) && samePart(target.selection, snap.target.selection)) {
+        return contactFeedback(contact.bounds)
+      }
+    }
+    return
+  }
+
   if (snap?.kind === 'alignment') {
     const { axis, targetSide, target, moving, delta } = snap
     const sameOwner = moving.selection.unitId !== undefined && moving.selection.unitId === target.selection.unitId
@@ -87,6 +110,7 @@ export function getFeedbackModel(
         area: { min: { ...bounds.min, [axis]: plane }, max: { ...bounds.max, [axis]: plane } },
       }
     }
+    return
   }
 
   let face: { area: Aabb; size: number } | undefined
@@ -104,7 +128,7 @@ export function getFeedbackModel(
       gap = { ...gapEndpoints(moving.bounds, target.bounds), distance: relation.gap.distance }
     }
   }
-  if (face) return { kind: 'contact', color: green, label: 'Впритул', area: face.area }
+  if (face) return contactFeedback(face.area)
   if (gap) {
     const { from, to, distance } = gap
     return { kind: 'gap', color: yellow, label: `Зазор ${distanceLabel(distance)} мм`, from, to }
