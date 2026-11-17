@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
+import { PerspectiveCamera, Vector3 } from 'three'
 
 test('creates a cabinet, adds a shelf and opens the parts specification', async ({ page }) => {
   await page.goto('/')
@@ -77,4 +78,191 @@ test('selects a projected part or its owner by clicking the 3D scene', async ({ 
   await expect(unit).toHaveAttribute('aria-pressed', 'true')
   await expect(part).toHaveAttribute('aria-pressed', 'false')
   await expect(page.getByLabel('X, мм', { exact: true })).toHaveValue('1200')
+})
+
+async function resizeViewport(page: Page) {
+  const canvas = page.locator('.scene canvas')
+  await expect.poll(() => canvas.evaluate((element) => {
+    const scene = element.closest('.scene')!
+    return element.clientWidth === scene.clientWidth && element.clientHeight === scene.clientHeight
+  })).toBe(true)
+  const box = (await canvas.boundingBox())!
+  const camera = new PerspectiveCamera(42, box.width / box.height, 0.1, 1000)
+  camera.position.set(1.8, 1.4, 2.2)
+  camera.lookAt(0, 0.45, 0)
+  camera.updateMatrixWorld()
+
+  return async (x: number, y: number, z: number) => {
+    const point = new Vector3(x, y, z).project(camera)
+    await page.mouse.move(box.x + (point.x + 1) * box.width / 2, box.y + (1 - point.y) * box.height / 2, { steps: 4 })
+  }
+}
+
+function resizeHistory(page: Page) {
+  return page.evaluate(async (moduleUrl) => {
+    const { useEditorStore } = await import(moduleUrl) as typeof import('../src/editor/store')
+    const { history, preview } = useEditorStore.getState()
+    return { undoEntries: history.undoStack.length, preview: preview !== null }
+  }, '/src/editor/store.ts')
+}
+
+test('moves one of two units and resizes a unit and a shelf by their handles', async ({ page }) => {
+  await page.goto('/')
+  const create = page.getByRole('button', { name: 'Створити тумбочку' })
+  await create.click()
+  await create.click()
+  const cabinet = page.getByRole('button', { name: 'Тумбочка', exact: true })
+  await cabinet.click()
+  const point = await resizeViewport(page)
+  const x = page.getByLabel('X, мм', { exact: true })
+  const width = page.getByLabel('Ширина, мм', { exact: true })
+  await point(0.26, 0.45, 0)
+  await page.mouse.down()
+  await point(0.38, 0.45, 0)
+  await page.mouse.up()
+  await expect(x).toHaveValue('120')
+
+  await page.keyboard.press('r')
+  const resize = page.getByRole('button', { name: 'Розмір', exact: true })
+  await expect(resize).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: 'Грань +X', exact: true })).toBeVisible()
+  await point(0.56, 0.45, 0)
+  await page.mouse.down()
+  await point(0.66, 0.45, 0)
+  await expect(width).toHaveValue('900')
+  await expect(x).toHaveValue('170')
+  expect(await resizeHistory(page)).toEqual({ undoEntries: 3, preview: true })
+  await page.mouse.up()
+  expect(await resizeHistory(page)).toEqual({ undoEntries: 4, preview: false })
+  await expect(cabinet).toHaveAttribute('aria-pressed', 'true')
+
+  const shelf = page.getByRole('button', { name: 'Полиця 1', exact: true }).first()
+  await shelf.click()
+  const depth = page.getByLabel('Глибина, мм', { exact: true })
+  const z = page.getByLabel('Z, мм', { exact: true })
+  const thickness = page.getByLabel('Висота, мм', { exact: true })
+  const disabledHandle = page.getByRole('button', { name: 'Грань +Y', exact: true })
+  await expect(disabledHandle).toHaveAttribute('aria-disabled', 'true')
+  await expect(disabledHandle).toHaveAttribute('title', 'Товщина змінюється у властивостях')
+  await expect(disabledHandle).toHaveCSS('cursor', 'not-allowed')
+  await point(0.17, 0.508, 0.009)
+  await page.mouse.down()
+  await point(0.17, 0.608, 0.009)
+  await page.mouse.up()
+  await expect(thickness).toHaveValue('18')
+  expect(await resizeHistory(page)).toEqual({ undoEntries: 4, preview: false })
+  await expect(shelf).toHaveAttribute('aria-pressed', 'true')
+
+  await point(0.17, 0.459, 0.25)
+  await page.mouse.down()
+  await point(0.17, 0.459, 0.31)
+  await expect(depth).toHaveValue('462')
+  await expect(z).toHaveValue('39')
+  await thickness.fill('21.5')
+  await expect(thickness).toBeFocused()
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(depth).toHaveValue('402')
+  await expect(thickness).toHaveValue('18')
+  expect(await resizeHistory(page)).toEqual({ undoEntries: 4, preview: false })
+
+  await point(0.17, 0.459, 0.25)
+  await page.mouse.down()
+  await point(0.17, 0.459, 0.32)
+  await page.mouse.up()
+  await expect(depth).toHaveValue('472')
+  await expect(z).toHaveValue('44')
+  expect(await resizeHistory(page)).toEqual({ undoEntries: 5, preview: false })
+  await expect(shelf).toHaveAttribute('aria-pressed', 'true')
+
+  await thickness.clear()
+  await thickness.pressSequentially('24.25')
+  await expect(thickness).toBeFocused()
+  await thickness.press('Enter')
+  await expect(thickness).toHaveValue('24.25')
+  expect(await resizeHistory(page)).toEqual({ undoEntries: 6, preview: false })
+  await page.getByRole('button', { name: 'Тумбочка 2', exact: true }).click()
+  await expect(width).toHaveValue('800')
+})
+
+test('waits for a complete decimal before committing an idle thickness edit', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Додати дошку' }).click()
+  const thickness = page.getByLabel('Висота, мм', { exact: true })
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
+
+  await thickness.clear()
+  await thickness.pressSequentially('24.')
+  await page.clock.fastForward(500)
+  expect(await resizeHistory(page)).toEqual({ undoEntries: 1, preview: false })
+  await expect(thickness).toBeFocused()
+
+  await thickness.pressSequentially('25')
+  await page.clock.fastForward(500)
+  await expect(thickness).toHaveValue('24.25')
+  await expect(thickness).toBeFocused()
+  expect(await resizeHistory(page)).toEqual({ undoEntries: 2, preview: false })
+})
+
+test('interrupts captured resize drags and commits on release of the initiating button', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Створити тумбочку' }).click()
+  const mode = page.getByRole('button', { name: 'Розмір', exact: true })
+  await mode.click()
+  const grip = page.getByRole('button', { name: 'Грань +X', exact: true })
+  const width = page.getByLabel('Ширина, мм', { exact: true })
+  const canvas = page.locator('.scene canvas')
+  const point = await resizeViewport(page)
+
+  const beginResize = async () => {
+    await expect(grip).toBeVisible()
+    await point(0.44, 0.45, 0)
+    await page.mouse.down()
+    await point(0.54, 0.45, 0)
+    await expect(width).toHaveValue('900')
+  }
+  const expectRestored = async () => {
+    await expect(width).toHaveValue('800')
+    await point(0.60, 0.45, 0)
+    await page.mouse.up()
+    expect(await resizeHistory(page)).toEqual({ undoEntries: 1, preview: false })
+  }
+
+  await beginResize()
+  await canvas.evaluate((element) => element.releasePointerCapture(1))
+  // Chromium sends lostpointercapture at the next pointer event.
+  await point(0.58, 0.45, 0)
+  await expectRestored()
+
+  await beginResize()
+  await canvas.dispatchEvent('pointercancel', { pointerId: 1, bubbles: true })
+  await expectRestored()
+
+  await beginResize()
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+  await expectRestored()
+
+  await beginResize()
+  await page.keyboard.press('w')
+  await expect(grip).toBeHidden()
+  await expectRestored()
+  await mode.click()
+
+  await beginResize()
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.up({ button: 'left' })
+  expect(await resizeHistory(page)).toEqual({ undoEntries: 2, preview: false })
+  await point(0.60, 0.45, 0)
+  await page.mouse.up({ button: 'right' })
+  await expect(width).toHaveValue('900')
+  expect(await resizeHistory(page)).toEqual({ undoEntries: 2, preview: false })
+
+  const oldGrip = (await grip.boundingBox())!
+  const canvasBox = (await canvas.boundingBox())!
+  await page.mouse.move(canvasBox.x + canvasBox.width * 0.85, canvasBox.y + canvasBox.height * 0.7)
+  await page.mouse.down()
+  await page.mouse.move(canvasBox.x + canvasBox.width * 0.9, canvasBox.y + canvasBox.height * 0.8, { steps: 5 })
+  await page.mouse.up()
+  await expect.poll(async () => Math.abs((await grip.boundingBox())!.x - oldGrip.x)).toBeGreaterThan(5)
 })

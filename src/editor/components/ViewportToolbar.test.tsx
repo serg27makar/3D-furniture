@@ -43,6 +43,20 @@ describe('ViewportToolbar', () => {
     expect(screen.getByRole('button', { name: 'Переміщення' })).toHaveAttribute('aria-pressed', 'true')
   })
 
+  it('switches to Resize with R outside editable fields', async () => {
+    const user = userEvent.setup()
+    render(<Setup />)
+    const resize = screen.getByRole('button', { name: 'Розмір' })
+    await user.click(screen.getByRole('textbox'))
+    await user.keyboard('r')
+    expect(resize).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('textbox')).toHaveValue('r')
+    await user.click(screen.getByRole('button', { name: 'Переміщення' }))
+    await user.keyboard('R')
+    expect(resize).toHaveAttribute('aria-pressed', 'true')
+    expect(resize).toHaveAttribute('aria-keyshortcuts', 'R')
+  })
+
   it('leaves W and focus inside numeric, text and rich-text fields', async () => {
     const user = userEvent.setup()
     render(<Setup />)

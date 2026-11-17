@@ -8,6 +8,12 @@ export function sceneUnitsToMillimeters(value: number): number {
   return value * 1000
 }
 
+export function snappedMillimeterDelta(sceneDelta: number): number {
+  const millimeters = sceneUnitsToMillimeters(sceneDelta)
+  // Round halfway steps away from zero and absorb conversion noise at the boundary.
+  return Math.sign(millimeters) * Math.round((Math.abs(millimeters) + 1e-9) / 10) * 10
+}
+
 export function toScenePosition({ x, y, z }: Position): [number, number, number] {
   return [millimetersToSceneUnits(x), millimetersToSceneUnits(y), millimetersToSceneUnits(z)]
 }

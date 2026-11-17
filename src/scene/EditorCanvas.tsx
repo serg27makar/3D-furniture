@@ -4,7 +4,9 @@ import { Grid, OrbitControls } from '@react-three/drei'
 import { ViewportToolbar, type TransformMode } from '../editor/components/ViewportToolbar'
 import { useEditorStore } from '../editor/store'
 import { PartMesh } from './PartMesh'
+import { ResizeCage } from './ResizeCage'
 import { SelectionProxy } from './SelectionProxy'
+import { getResizeCage } from './resizeAdapter'
 import { getMoveTarget } from './transformAdapter'
 import { UnitGroup } from './UnitGroup'
 
@@ -20,6 +22,7 @@ export function EditorCanvas() {
   const [mode, setMode] = useState<TransformMode>('move')
   const orbit = useRef<ComponentRef<typeof OrbitControls>>(null)
   const moveTarget = getMoveTarget(project, selection)
+  const resizeTarget = mode === 'resize' ? getResizeCage(project, selection) : undefined
   const selectedLoosePartId = selection?.type === 'part' && selection.unitId === undefined ? selection.partId : null
   return (
     <div className="scene" aria-label="3D-сцена">
@@ -37,6 +40,7 @@ export function EditorCanvas() {
         <Grid infiniteGrid cellSize={0.1} sectionSize={1} fadeDistance={8} cellColor="#39414c" sectionColor="#596575" />
         <OrbitControls ref={orbit} target={orbitTarget} />
         {moveTarget && <SelectionProxy target={moveTarget} moveEnabled={mode === 'move'} orbit={orbit} />}
+        <ResizeCage target={resizeTarget} orbit={orbit} />
       </Canvas>
       <ViewportToolbar mode={mode} onModeChange={setMode} scope={scope} onScopeChange={setScope} />
       <div className="scene-hint">Ліва кнопка — обертання · Колесо — масштаб · Права — панорама</div>

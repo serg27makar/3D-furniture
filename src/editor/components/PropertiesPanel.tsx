@@ -1,15 +1,15 @@
 import { getTemplate } from '../../domain/templates/registry'
-import type { FurnitureUnit, Position } from '../../domain/types'
+import type { Axis, Dimensions, FurnitureUnit, Position } from '../../domain/types'
 import { getSelectedPart, useEditorStore } from '../store'
 import { NumberField } from './NumberField'
 import { materials } from '../factories'
 
-function PositionFields({ position, onChange }: { position: Position; onChange: (position: Position) => void }) {
+function PositionFields({ position, onChange }: { position: Position; onChange: (axis: Axis, value: number) => void }) {
   return (
     <fieldset><legend>Положення</legend>
       {(['x', 'y', 'z'] as const).map((axis) => (
         <NumberField key={axis} label={`${axis.toUpperCase()}, мм`} value={position[axis]}
-          onCommit={(value) => onChange({ ...position, [axis]: value })} />
+          onCommit={(value) => onChange(axis, value)} />
       ))}
     </fieldset>
   )
@@ -29,6 +29,11 @@ function UnitProperties({ unit }: { unit: FurnitureUnit }) {
   const removeUnit = useEditorStore((state) => state.removeUnit)
   const template = getTemplate(unit.templateId, unit.templateVersion)
   const sizeFields = Object.entries(unitDimensions).filter(([key]) => Object.hasOwn(unit.params, key))
+  const committedUnit = () => {
+    const { project, preview, selection } = useEditorStore.getState()
+    if (selection?.type !== 'unit' || selection.unitId !== unit.id) return
+    return (preview?.project ?? project).units.find(({ id }) => id === unit.id)
+  }
 
   return (
     <aside className="panel properties">
@@ -38,11 +43,17 @@ function UnitProperties({ unit }: { unit: FurnitureUnit }) {
         <fieldset><legend>Габарити</legend>
           {sizeFields.map(([key, label]) => (
             <NumberField key={key} label={label} min={0} value={unit.params[key]}
-              onCommit={(value) => resizeUnit(unit.id, { [key]: value })} />
+              onCommit={(value) => {
+                const current = committedUnit()
+                if (current && current.params[key] !== value) resizeUnit(unit.id, { [key]: value })
+              }} />
           ))}
         </fieldset>
       )}
-      <PositionFields position={unit.position} onChange={(position) => moveUnit(unit.id, position)} />
+      <PositionFields position={unit.position} onChange={(axis, value) => {
+        const current = committedUnit()
+        if (current && current.position[axis] !== value) moveUnit(unit.id, { ...current.position, [axis]: value })
+      }} />
       <div className="unit-actions">
         <button type="button" className="button secondary" onClick={() => duplicateUnit(unit.id)}>Дублювати</button>
         <button type="button" className="button danger" onClick={() => removeUnit(unit.id)}>Видалити</button>
@@ -59,24 +70,33 @@ export function PropertiesPanel() {
   const update = useEditorStore((state) => state.updateSelected)
   const remove = useEditorStore((state) => state.deleteSelected)
   const setMaterial = useEditorStore((state) => state.setSelectedMaterial)
-  const documentRevision = useEditorStore((state) => state.documentRevision)
-  if (unit) return <UnitProperties key={`${unit.id}-${documentRevision}`} unit={unit} />
+  if (unit) return <UnitProperties key={unit.id} unit={unit} />
   if (!selected) return <aside className="panel properties empty"><div><h2>Властивості</h2><p>Виберіть меблеву одиницю або деталь.</p></div></aside>
 
-  const dimension = (key: 'width' | 'height' | 'depth') => (value: number) => update({ dimensions: { ...selected.dimensions, [key]: value } })
+  const committedPart = () => {
+    const { project, preview, selection } = useEditorStore.getState()
+    const current = getSelectedPart(preview?.project ?? project, selection)
+    return current?.id === selected.id ? current : undefined
+  }
+  const dimension = (key: keyof Dimensions) => (value: number) => {
+    const current = committedPart()
+    if (current && current.dimensions[key] !== value) update({ dimensions: { ...current.dimensions, [key]: value } })
+  }
   const currentMaterial = selected.material
   const hasLibraryMaterial = materials.some((material) => material.id === currentMaterial.id)
   return (
-    <aside className="panel properties">
+    <aside key={selected.id} className="panel properties">
       <h2>Властивості</h2>
       <div className="selection-name"><strong>{selected.name}</strong><span>{{ panel: 'панель', shelf: 'полиця', board: 'дошка', back: 'задня стінка' }[selected.kind]}</span></div>
       <fieldset><legend>Розміри</legend>
-        <NumberField key={`${selected.id}-width-${documentRevision}`} label="Ширина, мм" min={0.001} value={selected.dimensions.width} onCommit={dimension('width')} />
-        <NumberField key={`${selected.id}-height-${documentRevision}`} label="Висота, мм" min={0.001} value={selected.dimensions.height} onCommit={dimension('height')} />
-        <NumberField key={`${selected.id}-depth-${documentRevision}`} label="Глибина, мм" min={0.001} value={selected.dimensions.depth} onCommit={dimension('depth')} />
+        <NumberField label="Ширина, мм" min={0.001} value={selected.dimensions.width} onCommit={dimension('width')} />
+        <NumberField label="Висота, мм" min={0.001} value={selected.dimensions.height} onCommit={dimension('height')} />
+        <NumberField label="Глибина, мм" min={0.001} value={selected.dimensions.depth} onCommit={dimension('depth')} />
       </fieldset>
-      <PositionFields key={`${selected.id}-${documentRevision}`} position={selected.localPosition}
-        onChange={(localPosition) => update({ localPosition })} />
+      <PositionFields position={selected.localPosition} onChange={(axis, value) => {
+        const current = committedPart()
+        if (current && current.localPosition[axis] !== value) update({ localPosition: { ...current.localPosition, [axis]: value } })
+      }} />
       <fieldset><legend>Матеріал</legend>
         <div className="material-row">
           <span style={{ background: currentMaterial.color }} />

@@ -18,4 +18,10 @@ html,body,#root{height:100%}.app-shell{height:100dvh;min-height:0;grid-template-
 .viewport-step{padding:6px 8px;border:1px solid #3d4551;border-radius:8px;background:#15191e;color:#aeb6c0;font-size:12px}
 .scene-selection button{padding:5px 9px;border:0;border-radius:5px;background:transparent;color:#aeb6c0;font-size:13px;cursor:pointer}
 .scene-selection button[aria-pressed="true"]{background:#efa64b;color:#261a0b}
+.viewport-toolbar{z-index:2}
+.resize-handle{display:block;width:14px;height:14px;padding:0;border:1px solid #382b1c;border-radius:3px;background:#f4c077;box-shadow:0 0 0 1px #f4c07766;cursor:grab;touch-action:none}
+.resize-handle:hover{background:#ffe0af}
+.resize-handle:active{cursor:grabbing}
+.resize-handle[aria-disabled="true"]{border-color:#84909d;background:#252b33;box-shadow:none;cursor:not-allowed}
+.resize-handle[aria-disabled="true"]::after{content:"";display:block;width:8px;margin:auto;border-top:1px solid #aeb6c0;transform:rotate(-45deg)}
 .unit-actions{display:flex;flex-wrap:wrap;gap:8px}

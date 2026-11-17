@@ -12,16 +12,17 @@ interface ViewportToolbarProps {
 
 export function ViewportToolbar({ mode, onModeChange, scope, onScopeChange }: ViewportToolbarProps) {
   useEffect(() => {
-    const switchToMove = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey
-        || event.key.toLowerCase() !== 'w') return
+    const switchMode = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
+      const key = event.key.toLowerCase()
+      if (key !== 'w' && key !== 'r') return
       const target = event.composedPath()[0]
       if (target instanceof Element && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return
       event.preventDefault()
-      onModeChange('move')
+      onModeChange(key === 'w' ? 'move' : 'resize')
     }
-    window.addEventListener('keydown', switchToMove)
-    return () => window.removeEventListener('keydown', switchToMove)
+    window.addEventListener('keydown', switchMode)
+    return () => window.removeEventListener('keydown', switchMode)
   }, [onModeChange])
 
   return (
@@ -33,7 +34,8 @@ export function ViewportToolbar({ mode, onModeChange, scope, onScopeChange }: Vi
       <div className="scene-selection" role="group" aria-label="Інструмент перетворення">
         <button type="button" aria-pressed={mode === 'move'} aria-keyshortcuts="W" title="Переміщення (W)"
           onClick={() => onModeChange('move')}>Переміщення</button>
-        <button type="button" aria-pressed={mode === 'resize'} onClick={() => onModeChange('resize')}>Розмір</button>
+        <button type="button" aria-pressed={mode === 'resize'} aria-keyshortcuts="R" title="Розмір (R)"
+          onClick={() => onModeChange('resize')}>Розмір</button>
       </div>
       <span className="viewport-step">Крок 10 мм</span>
     </div>

@@ -168,6 +168,7 @@ describe('App', () => {
     await user.clear(width)
     await user.type(width, '950')
     expect(width).toHaveFocus()
+    expect(useEditorStore.getState().project.units[0].params.width).toBe(800)
     const x = screen.getByRole('spinbutton', { name: 'X, мм' })
     await user.clear(x)
     await user.type(x, '150.5')
@@ -211,7 +212,103 @@ describe('App', () => {
     const x = screen.getByRole('spinbutton', { name: 'X, мм' })
     await user.clear(x)
     act(() => store.moveUnit(unit.id, { x: 0, y: 0, z: -300 }))
+    expect(x).toHaveValue(null)
+    await user.keyboard('{Escape}')
     expect(x).toHaveValue(0)
+  })
+
+  it('keeps a selected shelf draft and focus when the owner is resized elsewhere', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: 'Створити тумбочку' }))
+    await user.click(screen.getByRole('button', { name: 'Полиця 1' }))
+    const store = useEditorStore.getState()
+    const [unit] = store.project.units
+    const width = screen.getByRole('spinbutton', { name: 'Ширина, мм' })
+    await user.clear(width)
+    await user.type(width, '741.25')
+    act(() => store.resizeUnit(unit.id, { width: 950 }))
+    expect(width).toHaveFocus()
+    expect(width).toHaveValue(741.25)
+
+    await user.keyboard('{Enter}')
+    const after = useEditorStore.getState()
+    expect(after.project.units[0].parts.find(({ role }) => role === 'shelf-1')?.dimensions.width).toBe(741.25)
+    expect(after.history.undoStack).toHaveLength(3)
+    act(() => after.undo())
+    expect(width).toHaveValue(914)
+  })
+
+  it('commits an exact thickness without adopting the width from an active resize preview', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: 'Додати дошку' }))
+    const store = useEditorStore.getState()
+    const part = store.project.looseParts[0]
+    const height = screen.getByRole('spinbutton', { name: 'Висота, мм' })
+    await user.clear(height)
+    await user.type(height, '24.25')
+    act(() => {
+      const token = store.beginPreview()
+      store.resizePartFace({ type: 'part', partId: part.id }, { axis: 'x', side: 'max' }, 100, token)
+    })
+    expect(screen.getByRole('spinbutton', { name: 'Ширина, мм' })).toHaveValue(part.dimensions.width + 100)
+
+    await user.keyboard('{Enter}')
+    const after = useEditorStore.getState()
+    expect(after.preview).toBeNull()
+    expect(after.project.looseParts[0].dimensions).toEqual({ ...part.dimensions, height: 24.25 })
+  })
+
+  it('commits an exact position axis without adopting offsets from an active unit resize preview', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: 'Створити тумбочку' }))
+    const store = useEditorStore.getState()
+    const unit = store.project.units[0]
+    const z = screen.getByRole('spinbutton', { name: 'Z, мм' })
+    await user.clear(z)
+    await user.type(z, '-31.25')
+    act(() => {
+      const token = store.beginPreview()
+      store.resizeUnitFace(unit.id, { axis: 'x', side: 'max' }, 100, token)
+    })
+    expect(screen.getByRole('spinbutton', { name: 'X, мм' })).toHaveValue(50)
+
+    await user.keyboard('{Enter}')
+    const after = useEditorStore.getState()
+    expect(after.preview).toBeNull()
+    expect(after.project.units[0].position).toEqual({ x: 0, y: 0, z: -31.25 })
+    expect(after.project.units[0].params.width).toBe(800)
+  })
+
+  it.each(['unit', 'part'] as const)('discards a pending %s draft when selection changes just before the idle timer', (kind) => {
+    vi.useFakeTimers()
+    try {
+      const store = useEditorStore.getState()
+      store.addUnit('cabinet')
+      store.addUnit('cabinet')
+      const before = useEditorStore.getState().project
+      const [first, second] = before.units
+      const select = (unit: typeof first) => {
+        if (kind === 'unit') store.selectUnit(unit.id)
+        else store.selectPart(unit.parts.find(({ role }) => role === 'shelf-1')!.id, unit.id)
+      }
+      select(first)
+      render(<App />)
+      const width = screen.getByRole('spinbutton', { name: 'Ширина, мм' })
+      width.focus()
+      fireEvent.change(width, { target: { value: '725.5' } })
+      act(() => {
+        select(second)
+        vi.advanceTimersByTime(500)
+      })
+
+      expect(useEditorStore.getState().project).toBe(before)
+      expect(screen.getByRole('spinbutton', { name: 'Ширина, мм' })).toHaveValue(kind === 'unit' ? 800 : 764)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('duplicates and deletes the selected unit through its properties', async () => {
