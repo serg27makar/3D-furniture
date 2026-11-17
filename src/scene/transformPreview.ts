@@ -1,8 +1,10 @@
-import { useEditorStore, type PreviewToken } from '../editor/store'
+import { useEditorStore, type PointerTransform, type PreviewToken } from '../editor/store'
 
-export function beginTransformPreview(orbit: { enabled: boolean } | null, onEnd?: (committed: boolean) => void) {
+export function beginTransformPreview(
+  pointerTransform: PointerTransform, orbit: { enabled: boolean } | null, onEnd?: (committed: boolean) => void,
+) {
   const state = useEditorStore.getState
-  const token = state().beginPreview()
+  const token = state().beginPreview(pointerTransform)
   const orbitWasEnabled = orbit?.enabled ?? false
   if (orbit) orbit.enabled = false
   let active = true
@@ -26,13 +28,14 @@ export function beginTransformPreview(orbit: { enabled: boolean } | null, onEnd?
 
   return {
     get active() { return active },
-    apply(command: (editor: ReturnType<typeof state>, token: PreviewToken) => void) {
+    apply(command: (editor: ReturnType<typeof state>, token: PreviewToken) => boolean) {
       if (!active) return false
       try {
-        command(state(), token)
+        const accepted = command(state(), token)
         if (!active) return false
+        if (accepted) return true
+        if (pointerTransform === 'resize') return false
         const { error } = state()
-        if (!error) return true
         finish(false)
         state().setError(error)
         return false

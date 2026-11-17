@@ -9,14 +9,15 @@ import { createBoard, defaultMaterial, materials } from './factories'
 import { emptyHistory, recordChange, redo, undo, type DocumentSnapshot, type History } from './history'
 
 export type PreviewToken = symbol
+export type PointerTransform = 'move' | 'resize'
 
 interface EditorState extends DocumentSnapshot {
   error: string | null
   documentRevision: number
   discardNumericDrafts: () => void
   history: History
-  preview: (DocumentSnapshot & { token: PreviewToken }) | null
-  beginPreview: () => PreviewToken
+  preview: (DocumentSnapshot & { token: PreviewToken; pointerTransform?: PointerTransform }) | null
+  beginPreview: (pointerTransform?: PointerTransform) => PreviewToken
   commitPreview: (token: PreviewToken) => void
   cancelPreview: (token: PreviewToken) => void
   undo: () => void
@@ -25,10 +26,10 @@ interface EditorState extends DocumentSnapshot {
   addUnit: (templateId: string, params?: Record<string, number>) => void
   removeUnit: (unitId: string) => void
   duplicateUnit: (unitId: string) => void
-  moveUnit: (unitId: string, position: Position, token?: PreviewToken) => void
-  movePart: (selection: PartSelection, position: Position, token?: PreviewToken) => void
-  resizePartFace: (selection: PartSelection, face: PartFace, delta: number, token?: PreviewToken) => void
-  resizeUnitFace: (unitId: string, face: PartFace, delta: number, token?: PreviewToken) => void
+  moveUnit: (unitId: string, position: Position, token?: PreviewToken) => boolean
+  movePart: (selection: PartSelection, position: Position, token?: PreviewToken) => boolean
+  resizePartFace: (selection: PartSelection, face: PartFace, delta: number, token?: PreviewToken) => boolean
+  resizeUnitFace: (unitId: string, face: PartFace, delta: number, token?: PreviewToken) => boolean
   resizeUnit: (unitId: string, params: Record<string, number>, token?: PreviewToken) => void
   newProject: () => void
   addBoard: () => void
@@ -78,6 +79,11 @@ function snapshot({ project, selection }: DocumentSnapshot): DocumentSnapshot {
   return { project, selection }
 }
 
+function revisionAfterEdit(state: EditorState, committedChange = false): number {
+  // Ending pointer ownership invalidates pending property text even after a canceled or zero-distance drag.
+  return state.documentRevision + Number(committedChange || state.preview?.pointerTransform !== undefined)
+}
+
 function resetDocument(state: EditorState, project: FurnitureProjectV2): Partial<EditorState> {
   return {
     project,
@@ -95,6 +101,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
     errorMessage: string,
     token?: PreviewToken,
   ) => {
+    let accepted = false
     set((state) => {
       if (token !== undefined && token !== state.preview?.token) return state
       try {
@@ -102,18 +109,25 @@ export const useEditorStore = create<EditorState>((set, get) => {
         const before = snapshot(state.preview ?? state)
         const update = command(state.preview ? { ...state, ...before } : state)
         const project = update.project ?? before.project
-        if (token !== undefined) return { project, error: null }
+        if (token !== undefined) {
+          accepted = true
+          return { project, error: null }
+        }
 
         const selection = update.selection === undefined ? before.selection : update.selection
         const history = recordChange(state.history, before, { project, selection })
+        accepted = true
         return {
           project, selection, error: null, preview: null, history,
-          documentRevision: state.documentRevision + Number(history !== state.history),
+          documentRevision: revisionAfterEdit(state, history !== state.history),
         }
       } catch (error) {
+        // Keep the last valid geometry and viewport layout during a resize overshoot.
+        if (token !== undefined && state.preview?.pointerTransform === 'resize') return state
         return { error: error instanceof Error ? error.message : errorMessage }
       }
     })
+    return accepted
   }
 
   const navigateHistory = (direction: typeof undo) => set((state) => {
@@ -125,13 +139,16 @@ export const useEditorStore = create<EditorState>((set, get) => {
       history: result?.history ?? state.history,
       preview: null,
       error: null,
-      documentRevision: state.documentRevision + Number(result !== undefined),
+      documentRevision: revisionAfterEdit(state, result !== undefined),
     }
   })
 
   const select = (resolve: (project: FurnitureProjectV2) => Selection) => set((state) => {
     const project = state.preview?.project ?? state.project
-    return { project, selection: resolve(project), preview: null }
+    return {
+      project, selection: resolve(project), preview: null,
+      documentRevision: revisionAfterEdit(state),
+    }
   })
 
   const appendUnit = (
@@ -151,21 +168,30 @@ export const useEditorStore = create<EditorState>((set, get) => {
     discardNumericDrafts: () => set(({ documentRevision }) => ({ documentRevision: documentRevision + 1 })),
     history: emptyHistory,
     preview: null,
-    beginPreview: () => {
+    beginPreview: (pointerTransform) => {
       const token = Symbol()
       set((state) => {
         const before = snapshot(state.preview ?? state)
-        return { ...before, preview: { ...before, token } }
+        return {
+          ...before, preview: { ...before, token, pointerTransform },
+          documentRevision: revisionAfterEdit(state),
+        }
       })
       return token
     },
     commitPreview: (token) => set((state) => {
       if (!state.preview || state.preview.token !== token) return state
       const history = recordChange(state.history, snapshot(state.preview), snapshot(state))
-      return { history, preview: null, documentRevision: state.documentRevision + Number(history !== state.history) }
+      return {
+        history, preview: null,
+        documentRevision: revisionAfterEdit(state, history !== state.history),
+      }
     }),
     cancelPreview: (token) => set((state) => state.preview && state.preview.token === token
-      ? { ...snapshot(state.preview), preview: null, error: null }
+      ? {
+        ...snapshot(state.preview), preview: null, error: null,
+        documentRevision: revisionAfterEdit(state),
+      }
       : state),
     undo: () => navigateHistory(undo),
     redo: () => navigateHistory(redo),

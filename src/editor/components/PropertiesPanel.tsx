@@ -1,5 +1,6 @@
 import { getTemplate } from '../../domain/templates/registry'
 import type { Axis, Dimensions, FurnitureUnit, Position } from '../../domain/types'
+import { partDimensionLabel, partDimensions } from '../dimensionLabels'
 import { getSelectedPart, useEditorStore } from '../store'
 import { NumberField } from './NumberField'
 import { materials } from '../factories'
@@ -89,9 +90,11 @@ export function PropertiesPanel() {
       <h2>Властивості</h2>
       <div className="selection-name"><strong>{selected.name}</strong><span>{{ panel: 'панель', shelf: 'полиця', board: 'дошка', back: 'задня стінка' }[selected.kind]}</span></div>
       <fieldset><legend>Розміри</legend>
-        <NumberField label="Ширина, мм" min={0.001} value={selected.dimensions.width} onCommit={dimension('width')} />
-        <NumberField label="Висота, мм" min={0.001} value={selected.dimensions.height} onCommit={dimension('height')} />
-        <NumberField label="Глибина, мм" min={0.001} value={selected.dimensions.depth} onCommit={dimension('depth')} />
+        {(['x', 'y', 'z'] as const).map((axis) => {
+          const { key } = partDimensions[axis]
+          return <NumberField key={axis} label={partDimensionLabel(axis, selected.thicknessAxis)}
+            min={0.001} value={selected.dimensions[key]} onCommit={dimension(key)} />
+        })}
       </fieldset>
       <PositionFields position={selected.localPosition} onChange={(axis, value) => {
         const current = committedPart()

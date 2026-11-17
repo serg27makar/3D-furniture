@@ -41,7 +41,7 @@ export function beginMoveDrag(
   target: MoveTarget, handle: MoveHandle, orbit: { enabled: boolean } | null,
   { proxyStart, onEnd }: { proxyStart?: Position; onEnd?: (committed: boolean) => void } = {},
 ) {
-  const session = beginTransformPreview(orbit, onEnd)
+  const session = beginTransformPreview('move', orbit, onEnd)
   let lastPosition = target.position
 
   return {
@@ -50,10 +50,9 @@ export function beginMoveDrag(
       const position = positionFromProxy(target, proxy, handle, proxyStart)
       if (position.x !== lastPosition.x || position.y !== lastPosition.y || position.z !== lastPosition.z) {
         const { selection } = target
-        if (!session.apply((state, token) => {
-          if (selection.type === 'unit') state.moveUnit(selection.unitId, position, token)
-          else state.movePart(selection, position, token)
-        })) return
+        if (!session.apply((state, token) => selection.type === 'unit'
+          ? state.moveUnit(selection.unitId, position, token)
+          : state.movePart(selection, position, token))) return
         lastPosition = position
       }
       return {

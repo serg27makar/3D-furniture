@@ -17,7 +17,7 @@ export function ResizeHandle({ face, onStart }: {
   return (
     <Html center position={grip} zIndexRange={[1, 0]}>
       <button type="button" tabIndex={-1} className="resize-handle"
-        aria-label={label} aria-disabled={face.disabled} title={face.tooltip ?? label}
+        aria-label={label} aria-disabled={face.disabled} aria-description={face.tooltip} title={face.tooltip ?? label}
         onPointerDown={(event) => {
           event.preventDefault()
           event.stopPropagation()

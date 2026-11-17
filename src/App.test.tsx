@@ -9,6 +9,20 @@ vi.mock('./scene/EditorCanvas', () => ({ EditorCanvas: () => <div aria-label="3D
 describe('App', () => {
   beforeEach(() => useEditorStore.getState().newProject())
 
+  it.each([
+    ['left', 'Ширина (товщина), мм'],
+    ['shelf-1', 'Висота (товщина), мм'],
+    ['back', 'Глибина (товщина), мм'],
+  ])('names the thickness dimension for %s', (role, label) => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet')
+    const [unit] = useEditorStore.getState().project.units
+    store.selectPart(unit.parts.find((part) => part.role === role)!.id, unit.id)
+    render(<App />)
+    expect(screen.getByRole('textbox', { name: label })).toHaveValue('18')
+    expect(screen.getByText(label)).toBeVisible()
+  })
+
   it('loads a cabinet template and adds another shelf', async () => {
     const user = userEvent.setup()
     render(<App />)
@@ -32,7 +46,7 @@ describe('App', () => {
     const y = Number((screen.getByRole('textbox', { name: 'Y, мм' }) as HTMLInputElement).value)
     expect(y >= 45 && y <= 153).toBe(true)
     expect(y <= 81 || y >= 117).toBe(true)
-    expect(screen.getByRole('textbox', { name: 'Висота, мм' })).toHaveValue('18')
+    expect(screen.getByRole('textbox', { name: 'Висота (товщина), мм' })).toHaveValue('18')
   })
 
   it('saves committed geometry and its filename while a cancellable preview is visible', async () => {
@@ -244,7 +258,7 @@ describe('App', () => {
     await user.click(screen.getByRole('button', { name: 'Додати дошку' }))
     const store = useEditorStore.getState()
     const part = store.project.looseParts[0]
-    const height = screen.getByRole('textbox', { name: 'Висота, мм' })
+    const height = screen.getByRole('textbox', { name: 'Висота (товщина), мм' })
     await user.clear(height)
     await user.type(height, '24.25')
     act(() => {
@@ -318,7 +332,7 @@ describe('App', () => {
       const { dimensions } = useEditorStore.getState().project.looseParts[0]
       store.updateSelected({ dimensions: { ...dimensions, height: 50 } })
       render(<App />)
-      const height = screen.getByLabelText('Висота, мм')
+      const height = screen.getByLabelText('Висота (товщина), мм')
       height.focus()
       fireEvent.change(height, { target: { value: '60' } })
 
@@ -338,6 +352,33 @@ describe('App', () => {
     }
   })
 
+  it.each(['commit', 'cancel'] as const)('drops a pending number after a pointer preview ends by %s without geometry changes', (end) => {
+    vi.useFakeTimers()
+    try {
+      const store = useEditorStore.getState()
+      store.addUnit('cabinet')
+      render(<App />)
+      const z = screen.getByRole('textbox', { name: 'Z, мм' })
+      z.focus()
+      fireEvent.change(z, { target: { value: '35' } })
+      const token = store.beginPreview('move')
+      act(() => vi.advanceTimersByTime(500))
+      expect(useEditorStore.getState().preview?.token).toBe(token)
+      expect(z).toHaveValue('35')
+
+      act(() => {
+        if (end === 'commit') store.commitPreview(token)
+        else store.cancelPreview(token)
+        vi.advanceTimersByTime(500)
+      })
+      expect(z).toHaveValue('0')
+      expect(z).toHaveFocus()
+      expect(useEditorStore.getState().history.undoStack).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('drops a pending number when a live resize becomes a committed change', () => {
     vi.useFakeTimers()
     try {
@@ -345,7 +386,7 @@ describe('App', () => {
       store.addBoard()
       const [part] = useEditorStore.getState().project.looseParts
       render(<App />)
-      const height = screen.getByLabelText('Висота, мм')
+      const height = screen.getByLabelText('Висота (товщина), мм')
       height.focus()
       fireEvent.change(height, { target: { value: '60' } })
       let token: ReturnType<typeof store.beginPreview>
@@ -387,7 +428,7 @@ describe('App', () => {
     await user.click(redo)
     expect(redo).toBeDisabled()
 
-    const height = screen.getByLabelText('Висота, мм')
+    const height = screen.getByLabelText('Висота (товщина), мм')
     await user.click(height)
     expect(fireEvent.keyDown(height, { key: 'z', ctrlKey: true })).toBe(true)
     expect(fireEvent.keyDown(height, { key: 'Z', metaKey: true, shiftKey: true })).toBe(true)
@@ -411,7 +452,7 @@ describe('App', () => {
       const redo = label === 'Повторити'
       if (redo) store.undo()
       render(<App />)
-      const field = screen.getByLabelText('Висота, мм')
+      const field = screen.getByLabelText('Висота (товщина), мм')
       const button = screen.getByRole('button', { name: label })
       field.focus()
       fireEvent.change(field, { target: { value: '60' } })

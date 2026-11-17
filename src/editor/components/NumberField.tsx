@@ -23,7 +23,8 @@ export function NumberField({ label, value, min, onCommit }: { label: string; va
 
   const commit = (keepText: boolean) => {
     if (!keepText) setDraft(null)
-    if (!draft || draft.committedValue !== undefined || draft.revision !== useEditorStore.getState().documentRevision) return
+    const { documentRevision, preview } = useEditorStore.getState()
+    if (!draft || draft.committedValue !== undefined || draft.revision !== documentRevision || preview?.pointerTransform) return
     const next = parseNumber(draft.text)
     if (next === undefined || (min !== undefined && next < min)) return
     onCommit(next)

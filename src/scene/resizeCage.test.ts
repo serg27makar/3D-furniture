@@ -103,19 +103,23 @@ describe('resize cage', () => {
     expect(state()).toBe(before)
   })
 
-  it('cancels a rejected frame and restores the previous orbit state', () => {
+  it('keeps the last valid preview and accepts later valid changes after a rejected frame', () => {
     state().addBoard()
     const before = state().project
     const cage = getResizeCage(before, state().selection)!
-    const orbit = { enabled: false }
+    const orbit = { enabled: true }
     const drag = beginResizeDrag(cage, { axis: 'z', side: 'max' }, orbit)!
     drag.preview(0.08)
+    const valid = state()
     drag.preview(-20)
-    expect(state().error).toMatch(/розміри/)
-    expect(state().project).toBe(before)
-    expect(state().preview).toBeNull()
+    expect(state()).toBe(valid)
     expect(orbit.enabled).toBe(false)
+    drag.preview(0.12)
+    expect(state().project.looseParts[0].dimensions.depth).toBe(420)
     drag.commit()
-    expect(state().history.undoStack).toHaveLength(1)
+    expect(orbit.enabled).toBe(true)
+    expect(state().history.undoStack).toHaveLength(2)
+    state().undo()
+    expect(state().project).toBe(before)
   })
 })

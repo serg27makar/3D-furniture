@@ -92,9 +92,9 @@ async function resizeViewport(page: Page) {
   camera.lookAt(0, 0.45, 0)
   camera.updateMatrixWorld()
 
-  return async (x: number, y: number, z: number) => {
+  return async (x: number, y: number, z: number, steps = 4) => {
     const point = new Vector3(x, y, z).project(camera)
-    await page.mouse.move(box.x + (point.x + 1) * box.width / 2, box.y + (1 - point.y) * box.height / 2, { steps: 4 })
+    await page.mouse.move(box.x + (point.x + 1) * box.width / 2, box.y + (1 - point.y) * box.height / 2, { steps })
   }
 }
 
@@ -151,10 +151,12 @@ test('moves one of two units and resizes a unit and a shelf by their handles', a
   await shelf.click()
   const depth = page.getByLabel('Глибина, мм', { exact: true })
   const z = page.getByLabel('Z, мм', { exact: true })
-  const thickness = page.getByLabel('Висота, мм', { exact: true })
+  const thickness = page.getByLabel('Висота (товщина), мм', { exact: true })
   const disabledHandle = page.getByRole('button', { name: 'Грань +Y', exact: true })
   await expect(disabledHandle).toHaveAttribute('aria-disabled', 'true')
-  await expect(disabledHandle).toHaveAttribute('title', 'Товщина змінюється у властивостях')
+  const reason = 'Товщина змінюється у властивостях у полі «Висота (товщина), мм»'
+  await expect(disabledHandle).toHaveAttribute('title', reason)
+  await expect(disabledHandle).toHaveAccessibleDescription(reason)
   await expect(disabledHandle).toHaveCSS('cursor', 'not-allowed')
   await point(0.17, 0.508, 0.009)
   await page.mouse.down()
@@ -199,7 +201,7 @@ test('moves one of two units and resizes a unit and a shelf by their handles', a
 test('waits for a complete decimal before committing an idle thickness edit', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Додати дошку' }).click()
-  const thickness = page.getByLabel('Висота, мм', { exact: true })
+  const thickness = page.getByLabel('Висота (товщина), мм', { exact: true })
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
   await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
 
@@ -229,7 +231,7 @@ test('waits for a complete decimal before committing an idle thickness edit', as
 test('clears a dangling decimal on Escape or Enter before subsequent typing', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Додати дошку' }).click()
-  const thickness = page.getByLabel('Висота, мм', { exact: true })
+  const thickness = page.getByLabel('Висота (товщина), мм', { exact: true })
 
   for (const key of ['Escape', 'Enter']) {
     await thickness.press('End')
@@ -248,7 +250,7 @@ test('clears a dangling decimal on Escape or Enter before subsequent typing', as
 test('keeps caret edits and Backspace at a dangling decimal out of history', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Додати дошку' }).click()
-  const thickness = page.getByLabel('Висота, мм', { exact: true })
+  const thickness = page.getByLabel('Висота (товщина), мм', { exact: true })
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
   await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
 
@@ -273,7 +275,7 @@ test('keeps caret edits and Backspace at a dangling decimal out of history', asy
 test('keeps externally undone geometry and its redo entry after numeric idle', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Додати дошку' }).click()
-  const thickness = page.getByLabel('Висота, мм', { exact: true })
+  const thickness = page.getByLabel('Висота (товщина), мм', { exact: true })
   await thickness.fill('50')
   await thickness.press('Enter')
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
@@ -294,7 +296,7 @@ test('keeps externally undone geometry and its redo entry after numeric idle', a
 test('keeps native text Undo inside a field and uses document shortcuts after blur', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Додати дошку' }).click()
-  const thickness = page.getByLabel('Висота, мм', { exact: true })
+  const thickness = page.getByLabel('Висота (товщина), мм', { exact: true })
   await thickness.fill('50')
   await thickness.press('Enter')
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
@@ -318,7 +320,7 @@ for (const action of ['Undo', 'Redo'] as const) {
   test(`clicking enabled ${action} discards a pending numeric draft before navigating history`, async ({ page }) => {
     await page.goto('/')
     await page.getByRole('button', { name: 'Додати дошку' }).click()
-    const field = page.getByLabel('Висота, мм', { exact: true })
+    const field = page.getByLabel('Висота (товщина), мм', { exact: true })
     const undo = page.getByRole('button', { name: 'Скасувати', exact: true })
     const redo = page.getByRole('button', { name: 'Повторити', exact: true })
     await field.fill('50')
@@ -343,7 +345,7 @@ for (const action of ['Undo', 'Redo'] as const) {
 test('keyboard activates history buttons and a disabled pointer target keeps field focus', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Додати дошку' }).click()
-  const field = page.getByLabel('Висота, мм', { exact: true })
+  const field = page.getByLabel('Висота (товщина), мм', { exact: true })
   const undo = page.getByRole('button', { name: 'Скасувати', exact: true })
   const redo = page.getByRole('button', { name: 'Повторити', exact: true })
   await field.fill('50')
@@ -365,6 +367,72 @@ test('keyboard activates history buttons and a disabled pointer target keeps fie
   expect(await boardHistory(page)).toEqual({ height: 50, undoEntries: 2, redoEntries: 0 })
   await page.clock.fastForward(500)
   expect(await boardHistory(page)).toEqual({ height: 60, undoEntries: 3, redoEntries: 0 })
+})
+
+for (const mode of ['Move', 'Resize'] as const) {
+  test(`${mode} owns the gesture while a focused numeric draft is pending`, async ({ page }) => {
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Створити тумбочку' }).click()
+    const resize = mode === 'Resize'
+    if (resize) {
+      await page.getByRole('button', { name: 'Розмір', exact: true }).click()
+      await expect(page.getByRole('button', { name: 'Грань +X', exact: true })).toBeVisible()
+    }
+    const point = await resizeViewport(page)
+    const canvas = page.locator('.scene canvas')
+    const captured = () => canvas.evaluate((element) => element.hasPointerCapture(1))
+    const z = page.getByLabel('Z, мм', { exact: true })
+    const changed = page.getByLabel(resize ? 'Ширина, мм' : 'X, мм', { exact: true })
+    await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+    await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
+    await z.fill('35')
+    await point(resize ? 0.44 : 0.26, 0.45, 0)
+    // Let Three render its X-axis drag plane after hover while the idle timer is paused.
+    if (!resize) await page.clock.runFor(50)
+    await page.mouse.down()
+    await point(resize ? 0.54 : 0.38, 0.45, 0)
+    expect(await resizeHistory(page)).toEqual({ undoEntries: 1, preview: true })
+    expect(await captured()).toBe(true)
+    if (resize) await page.clock.fastForward(600)
+    await expect(changed).toHaveValue(resize ? '900' : '120')
+    await expect(z).toHaveValue('35')
+    await expect(z).toBeFocused()
+    expect(await captured()).toBe(true)
+    expect(await resizeHistory(page)).toEqual({ undoEntries: 1, preview: true })
+
+    await page.mouse.up()
+    await page.clock.fastForward(600)
+    expect(await captured()).toBe(false)
+    await expect(changed).toHaveValue(resize ? '900' : '120')
+    await expect(z).toHaveValue('0')
+    expect(await resizeHistory(page)).toEqual({ undoEntries: 2, preview: false })
+  })
+}
+
+test('reenters the valid range before releasing the same resize gesture', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Створити тумбочку' }).click()
+  await page.getByRole('button', { name: 'Розмір', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Грань +X', exact: true })).toBeVisible()
+  const point = await resizeViewport(page)
+  const width = page.getByLabel('Ширина, мм', { exact: true })
+  const x = page.getByLabel('X, мм', { exact: true })
+  const canvas = page.locator('.scene canvas')
+  await point(0.44, 0.45, 0)
+  await page.mouse.down()
+  await point(0.34, 0.45, 0)
+  await expect(width).toHaveValue('700')
+  await point(-0.50, 0.45, 0, 1)
+  expect(await canvas.evaluate((element) => element.hasPointerCapture(1))).toBe(true)
+  await expect(width).toHaveValue('700')
+  expect(await resizeHistory(page)).toEqual({ undoEntries: 1, preview: true })
+  await point(0.52, 0.45, 0, 1)
+  await expect(width).toHaveValue('880')
+  await expect(x).toHaveValue('40')
+  await page.mouse.up()
+  expect(await canvas.evaluate((element) => element.hasPointerCapture(1))).toBe(false)
+  await expect(width).toHaveValue('880')
+  expect(await resizeHistory(page)).toEqual({ undoEntries: 2, preview: false })
 })
 
 test('interrupts captured resize drags and commits on release of the initiating button', async ({ page }) => {

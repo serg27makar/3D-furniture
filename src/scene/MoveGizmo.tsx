@@ -123,6 +123,7 @@ export function MoveGizmo({ proxy, enabled, orbit }: MoveGizmoProps) {
     const target = getMoveTarget(preview?.project ?? project, selection)
     if (!target) return
 
+    pointer.event.preventDefault()
     // TransformControls constrains the raw position to the picked axis or plane.
     const session = beginMoveDrag(target, 'XYZ', orbit.current, {
       proxyStart: proxy.position.clone(),

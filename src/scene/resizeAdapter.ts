@@ -2,12 +2,12 @@ import { getFinishedPartBounds, getFinishedUnitBounds } from '../domain/edgeBand
 import { getTemplate } from '../domain/templates/registry'
 import type { PartFace } from '../domain/transforms'
 import type { FurnitureProjectV2, Selection } from '../domain/types'
+import { partDimensionLabel, partDimensions } from '../editor/dimensionLabels'
 import { getSelectedPart } from '../editor/store'
 import { beginTransformPreview } from './transformPreview'
 import { snappedMillimeterDelta, toScenePosition } from './units'
 
 const axes = ['x', 'y', 'z'] as const
-const dimensions = { x: 'width', y: 'height', z: 'depth' } as const
 
 export interface ResizeFace extends PartFace {
   position: [number, number, number]
@@ -28,8 +28,9 @@ export function getResizeCage(project: FurnitureProjectV2, selection: Selection)
   const center = { x: midpoint('x') + origin.x, y: midpoint('y') + origin.y, z: midpoint('z') + origin.z }
   const unitTemplate = owner && getTemplate(owner.templateId, owner.templateVersion)
   const handles: ResizeFace[] = axes.flatMap((axis) => {
-    const tooltip = part?.thicknessAxis === axis ? 'Товщина змінюється у властивостях'
-      : selection.type === 'unit' && (!unitTemplate || !Number.isFinite(owner?.params[dimensions[axis]]))
+    const tooltip = part?.thicknessAxis === axis
+      ? `Товщина змінюється у властивостях у полі «${partDimensionLabel(axis, part.thicknessAxis)}»`
+      : selection.type === 'unit' && (!unitTemplate || !Number.isFinite(owner?.params[partDimensions[axis].key]))
         ? 'Розмір цієї одиниці не змінюється' : undefined
     return (['min', 'max'] as const).map((side) => ({
       axis, side, tooltip, disabled: tooltip !== undefined,
@@ -47,16 +48,15 @@ export function beginResizeDrag(
   const handle = target.handles.find(({ axis, side }) => axis === face.axis && side === face.side)
   if (!handle || handle.disabled) return
   const { selection } = target
-  const session = beginTransformPreview(orbit, onEnd)
+  const session = beginTransformPreview('resize', orbit, onEnd)
   let lastDelta = 0
   return {
     preview(sceneDelta: number) {
       const delta = snappedMillimeterDelta(sceneDelta)
       if (delta === lastDelta) return
-      if (session.apply((state, token) => {
-        if (selection.type === 'unit') state.resizeUnitFace(selection.unitId, face, delta, token)
-        else state.resizePartFace(selection, face, delta, token)
-      })) lastDelta = delta
+      if (session.apply((state, token) => selection.type === 'unit'
+        ? state.resizeUnitFace(selection.unitId, face, delta, token)
+        : state.resizePartFace(selection, face, delta, token))) lastDelta = delta
     },
     commit: session.commit,
     cancel: session.cancel,
