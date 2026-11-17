@@ -27,6 +27,75 @@ describe('editor store edge cases', () => {
     expect(useEditorStore.getState().error).toMatch(/полиц/i)
   })
 
+  it('adds a non-overlapping 18 mm shelf to an untouched 180 mm cabinet', () => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet', { height: 180 })
+    const [before] = useEditorStore.getState().project.units
+
+    store.addShelf()
+
+    const after = useEditorStore.getState()
+    const [cabinet] = after.project.units
+    const added = cabinet.parts.at(-1)!
+    expect(cabinet.parts.slice(0, -1)).toEqual(before.parts)
+    expect(added).toMatchObject({ kind: 'shelf', thicknessAxis: 'y', dimensions: { height: 18 } })
+    const minY = added.localPosition.y - 9
+    const maxY = added.localPosition.y + 9
+    // Hand-checked occupied spans for the generated bottom, plinth, shelf, and top.
+    expect(minY >= 36 && maxY <= 162).toBe(true)
+    expect(maxY <= 90 || minY >= 108).toBe(true)
+    expect(after.selection).toEqual({ type: 'part', unitId: cabinet.id, partId: added.id })
+    expect(after.error).toBeNull()
+  })
+
+  it('keeps project and selection when the shelf opening is full', () => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet', { height: 108, shelfCount: 3 })
+    const before = useEditorStore.getState()
+
+    store.addShelf()
+
+    const after = useEditorStore.getState()
+    expect(after.project).toBe(before.project)
+    expect(after.selection).toBe(before.selection)
+    expect(after.documentRevision).toBe(before.documentRevision)
+    expect(after.error).toMatch(/Недостатньо місця/)
+  })
+
+  it('keeps the shelf between the top and bottom when side panels extend past them', () => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet', { height: 180 })
+    const [cabinet] = useEditorStore.getState().project.units
+    for (const side of cabinet.parts.filter(({ role }) => role === 'left' || role === 'right')) {
+      store.selectPart(side.id, cabinet.id)
+      store.updateSelected({ dimensions: { ...side.dimensions, height: 500 } })
+    }
+
+    store.addShelf()
+
+    const added = useEditorStore.getState().project.units[0].parts.at(-1)!
+    expect(added.role).toBe('shelf-2')
+    expect(added.localPosition.y - 9).toBeGreaterThanOrEqual(36)
+    expect(added.localPosition.y + 9).toBeLessThanOrEqual(162)
+  })
+
+  it('keeps imported intersections while finding space for an added shelf', () => {
+    const store = useEditorStore.getState()
+    const imported = createCabinetTemplate({ width: 800, height: 180, depth: 420, panelThickness: 18, shelfCount: 2 })
+    imported.parts.find((part) => part.id === 'cabinet-shelf-1')!.position.y = 128
+    imported.parts.find((part) => part.id === 'cabinet-shelf-2')!.position.y = 135
+    store.replaceProject(imported)
+    const [before] = useEditorStore.getState().project.units
+
+    store.addShelf()
+
+    const [cabinet] = useEditorStore.getState().project.units
+    expect(cabinet.parts.slice(0, -1)).toEqual(before.parts)
+    const added = cabinet.parts.at(-1)!
+    expect(added.localPosition.y - 9).toBeGreaterThanOrEqual(36)
+    expect(added.localPosition.y + 9).toBeLessThanOrEqual(119)
+  })
+
   it('regenerates the whole cabinet with requested dimensions', () => {
     useEditorStore.getState().loadCabinet({ width: 1000, height: 750, depth: 500, panelThickness: 18, shelfCount: 2 })
     const [cabinet] = useEditorStore.getState().project.units

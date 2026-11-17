@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
@@ -18,6 +18,21 @@ describe('App', () => {
     expect(cabinet.parts.filter((part) => part.kind === 'shelf')).toHaveLength(1)
     await user.click(screen.getByRole('button', { name: 'Додати полицю' }))
     expect(useEditorStore.getState().project.units[0].parts.filter((part) => part.kind === 'shelf')).toHaveLength(2)
+  })
+
+  it('adds a shelf in an available slot through the 180 mm cabinet UI', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    const cabinetHeight = screen.getByRole('spinbutton', { name: 'Висота тумбочки, мм' })
+    fireEvent.change(cabinetHeight, { target: { value: '180' } })
+    await user.click(screen.getByRole('button', { name: 'Створити тумбочку' }))
+    await user.click(screen.getByRole('button', { name: 'Додати полицю' }))
+
+    expect(screen.getByRole('button', { name: 'Полиця 2' })).toHaveAttribute('aria-pressed', 'true')
+    const y = (screen.getByRole('spinbutton', { name: 'Y, мм' }) as HTMLInputElement).valueAsNumber
+    expect(y >= 45 && y <= 153).toBe(true)
+    expect(y <= 81 || y >= 117).toBe(true)
+    expect(screen.getByRole('spinbutton', { name: 'Висота, мм' })).toHaveValue(18)
   })
 
   it('adds a board and edits its width in millimeters', async () => {

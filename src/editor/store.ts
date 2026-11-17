@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { isPartV2, migrateProject } from '../domain/migrateProject'
-import type { CabinetParams } from '../domain/templates/cabinet'
+import { findCabinetShelfCenter, type CabinetParams } from '../domain/templates/cabinet'
 import type { FurnitureProject, FurnitureProjectV2, FurnitureUnit, PartV2, Position, Selection } from '../domain/types'
 import { addUnit, duplicateUnit, moveUnit, projectEntityIds, removeUnit, reserveId, resizeUnit } from '../domain/units'
 import { isFinitePosition, validateDimensions } from '../domain/validation'
@@ -141,7 +141,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         kind: 'shelf',
         localPosition: {
           x: (right.localPosition.x + left.localPosition.x) / 2,
-          y: left.localPosition.y - left.dimensions.height / 2 + left.dimensions.height * (shelves.length + 1) / (shelves.length + 2),
+          y: 0,
           z: left.localPosition.z + thickness / 2,
         },
         dimensions: {
@@ -153,9 +153,11 @@ export const useEditorStore = create<EditorState>((set, get) => {
         material: { ...defaultMaterial, thickness },
         edgeBanding: { sides: [], thickness: 1, includedInFinishedSize: false },
       }
-      if (!validateDimensions(part.dimensions).ok || !isFinitePosition(part.localPosition)) {
+      const y = findCabinetShelfCenter(cabinet.parts, part, left, right)
+      if (y === undefined || !validateDimensions(part.dimensions).ok || !isFinitePosition({ ...part.localPosition, y })) {
         throw new Error('Недостатньо місця для додавання полиці')
       }
+      part.localPosition.y = y
       return {
         project: replaceParts(project, [...cabinet.parts, part], cabinet.id),
         selection: { type: 'part', unitId: cabinet.id, partId: id },

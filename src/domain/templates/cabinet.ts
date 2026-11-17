@@ -1,3 +1,4 @@
+import { getFinishedPartBounds } from '../edgeBanding'
 import type { Axis, FurnitureProject, FurnitureUnit, PartV2 } from '../types'
 import { validateDimensions } from '../validation'
 import { defaultMaterial } from '../../editor/factories'
@@ -81,6 +82,38 @@ export function generateCabinetParts(params: Readonly<Record<string, number>>): 
   const { panelThickness: t, shelfCount } = params
   const freeHeight = freeShelfHeight(params, shelfCount)
   return generateParts(params, (index) => minimumShelfCenter(t, index) + freeHeight * ((index + 1) / (shelfCount + 1)))
+}
+
+export function findCabinetShelfCenter(parts: PartV2[], shelf: PartV2, left: PartV2, right: PartV2): number | undefined {
+  const { min, max } = getFinishedPartBounds(shelf)
+  const leftBounds = getFinishedPartBounds(left)
+  const rightBounds = getFinishedPartBounds(right)
+  const partBounds = parts.map((part) => ({ role: part.role, ...getFinishedPartBounds(part) }))
+  const bottom = partBounds.find((bounds) => bounds.role === 'bottom')
+  const top = partBounds.find((bounds) => bounds.role === 'top')
+  let cursor = Math.max(leftBounds.min.y, rightBounds.min.y, bottom?.max.y ?? -Infinity)
+  const limit = Math.min(leftBounds.max.y, rightBounds.max.y, top?.min.y ?? Infinity)
+  const obstacles = partBounds.filter((bounds) =>
+    bounds.max.x > min.x && bounds.min.x < max.x && bounds.max.z > min.z && bounds.min.z < max.z
+    && bounds.max.y > cursor && bounds.min.y < limit,
+  ).sort((a, b) => a.min.y - b.min.y)
+
+  let largestGap = 0
+  let center: number | undefined
+  const considerGap = (end: number) => {
+    const gap = end - cursor
+    if (gap >= shelf.dimensions.height && gap > largestGap) {
+      largestGap = gap
+      center = cursor + gap / 2
+    }
+  }
+
+  for (const obstacle of obstacles) {
+    considerGap(obstacle.min.y)
+    cursor = Math.max(cursor, obstacle.max.y)
+  }
+  considerGap(limit)
+  return center
 }
 
 function generateLegacyParts(params: Readonly<Record<string, number>>): CabinetPart[] {
