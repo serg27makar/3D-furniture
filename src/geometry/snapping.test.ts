@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { addUnit } from '../domain/units'
-import { movePart, resizePartFace, resizeUnitFace } from '../domain/transforms'
+import { movePart, moveUnit, resizePartFace, resizeUnitFace } from '../domain/transforms'
 import { at, board, pickPart, pickUnit, project, unit } from '../test/placementFixtures'
 import { analyzePlacement } from './relations'
 import { findCompatibleFaces, snapGridDelta, snapTransform } from './snapping'
@@ -38,7 +38,8 @@ describe('face snapping', () => {
     { title: 'lets a shallow penetration snap back to a valid contact', minX: 31, y: 25, raw: 13, snapped: 11, snap: 'contact' },
   ])('$title', ({ minX, y, raw, snapped, snap }) => {
     const result = snapTransform(project([moving, obstacle('other', minX, y)]), selection, move(raw))
-    expect(result.transform).toEqual(move(snapped))
+    const position = snap ? { position: at(10 + snapped, 25, 50) } : {}
+    expect(result.transform).toEqual({ ...move(snapped), ...position })
     expect(result.snap?.kind).toBe(snap)
   })
 
@@ -55,7 +56,9 @@ describe('face snapping', () => {
   ])('handles the capture boundary when a large drag cancels the start coordinate ($raw)', ({ raw, delta, kind }) => {
     const scene = project([{ ...moving, localPosition: at(990.3, 25, 50) }, obstacle('target', 15.3)])
     const result = snapTransform(scene, selection, move(raw))
-    expect(result.transform).toEqual(move(delta))
+    expect(result.transform?.delta).toEqual(at(delta, 0, 0))
+    if (kind) expect(result.transform?.position?.x).toBeCloseTo(5.3, 12)
+    else expect(result.transform?.position).toBeUndefined()
     expect(result.snap?.kind).toBe(kind)
   })
 
@@ -107,7 +110,7 @@ describe('face snapping', () => {
     const selected = pickPart('moving', 'u')
     const result = snapTransform(scene, selected, move(10))
     expect(result.transform?.delta.x).toBeCloseTo(11, 9)
-    const committed = movePart(scene, selected, at(10 + result.transform!.delta.x, 25, 50))
+    const committed = movePart(scene, selected, result.transform!.position!)
     expect(analyzePlacement(committed, selected)).toMatchObject([
       { target: { selection: pickPart('other') }, relation: { kind: 'contact', contact: { kind: 'face' } } },
     ])
@@ -119,9 +122,45 @@ describe('face snapping', () => {
     const selected = pickPart('child', 'u')
     const result = snapTransform(scene, selected, move(0))
     expect(result.snap?.kind).toBe('contact')
-    const committed = movePart(scene, selected, at(190.3 + result.transform!.delta.x, 25, 50))
+    const committed = movePart(scene, selected, result.transform!.position!)
     expect(analyzePlacement(committed, selected)).toMatchObject([{ relation: { kind: 'contact' } }])
   })
+
+  it.each([
+    { label: 'long negative loose-part drag', start: 4090.3, raw: -4100, final: -9.7 },
+    { label: 'longer negative loose-part drag', start: 9990.3, raw: -10000, final: -9.7 },
+    { label: 'long positive loose-part drag', start: -4109.7, raw: 4100, final: -9.7 },
+    { label: 'long negative nested-part drag', start: 4088.3, raw: -4100, owner: 2, final: -11.7 },
+    { label: 'long positive nested-part drag', start: -4107.7, raw: 4100, owner: -2, final: -7.7 },
+  ])('keeps contact after committing a $label', ({ start, raw, owner, final }) => {
+    const panel = board('moving', at(start, 25, 50), 20, 50, 100)
+    const target = board('target', at(5.3, 25, 50), 10, 50, 100)
+    const scene = owner === undefined ? project([panel, target]) : project([target], [unit('u', at(owner, 0, 0), [panel])])
+    const selected = pickPart('moving', owner === undefined ? undefined : 'u')
+    const result = snapTransform(scene, selected, move(raw))
+    expect(result.snap?.kind).toBe('contact')
+    const position = result.transform!.position!
+    expect(position.x).toBeCloseTo(final, 12)
+    const committed = movePart(scene, selected, position)
+    expect(analyzePlacement(committed, selected)).toMatchObject([{ relation: { kind: 'contact' } }])
+    const overlapped = movePart(committed, selected, { ...position, x: position.x + 0.000001 })
+    expect(analyzePlacement(overlapped, selected)).toMatchObject([{ relation: { kind: 'interference' } }])
+  })
+
+  it.each([{ start: 4086.3, raw: -4100 }, { start: -4113.7, raw: 4100 }])(
+    'commits a unit face snap with a constituent offset and a perpendicular grid delta ($raw)', ({ start, raw }) => {
+      const panel = board('panel', at(4, 25, 50), 20, 50, 100)
+      const scene = project([board('target', at(5.3, 35, 50), 10, 50, 100)], [unit('u', at(start, 0, 0), [panel])])
+      const selected = pickUnit('u')
+      const input = { ...move(raw), axes: ['x', 'y'] as const, delta: at(raw, 13, 0) }
+      const result = snapTransform(scene, selected, input)
+      expect(result.snap?.kind).toBe('contact')
+      const position = result.transform!.position!
+      expect(position.x).toBeCloseTo(-13.7, 12)
+      expect(position.y).toBe(10)
+      expect(analyzePlacement(moveUnit(scene, 'u', position), selected)).toMatchObject([{ relation: { kind: 'contact' } }])
+    },
+  )
 
   it('snaps a resize’s moving face and keeps the opposite face anchored', () => {
     const scene = project([moving, obstacle('other', 43)])
@@ -158,13 +197,21 @@ describe('face snapping', () => {
     expect(snapTransform(scene, selection, input)).toEqual({ reason: 'invalid-resize' })
   })
 
-  it('keeps a valid pointer resize when grid rounding would put the handle on the anchor', () => {
-    const scene = project([moving])
-    const face = { axis: 'x' as const, side: 'max' as const }
-    const input = { type: 'resize' as const, face, delta: -19 }
-    const result = snapTransform(scene, selection, input)
-    expect(result).toEqual({ transform: input })
-    expect(resizePartFace(scene, selection, face, result.transform!.delta).looseParts[0].dimensions.width).toBe(1)
+  it.each([
+    { side: 'max', delta: -19, faceSnap: false }, { side: 'max', delta: -19, faceSnap: true },
+    { side: 'min', delta: 19, faceSnap: false }, { side: 'min', delta: 19, faceSnap: true },
+  ] as const)('rejects an invalid grid resize on the $side face with face snapping $faceSnap', ({ side, delta, faceSnap }) => {
+    const face = { axis: 'x' as const, side }
+    expect(snapTransform(project([moving]), selection, { type: 'resize', face, delta }, { faceSnap }))
+      .toEqual({ reason: 'invalid-resize' })
+  })
+
+  it('accepts an off-grid min face resize when a compatible target supplies the correction', () => {
+    const scene = project([moving, obstacle('target', 8)])
+    const face = { axis: 'x' as const, side: 'min' as const }
+    const result = snapTransform(scene, selection, { type: 'resize', face, delta: 19 })
+    expect(result).toMatchObject({ transform: { type: 'resize', face, delta: 18 }, snap: { kind: 'contact' } })
+    expect(resizePartFace(scene, selection, face, result.transform!.delta).looseParts[0].dimensions.width).toBe(2)
   })
 
   it('uses the real outer constituent part when resizing a parametric cabinet', () => {

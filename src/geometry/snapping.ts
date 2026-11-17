@@ -1,6 +1,8 @@
-import { resizePartFace, resizeUnitFace } from '../domain/transforms'
+import { getFinishedPartBounds } from '../domain/edgeBanding'
+import { movePart, moveUnit, resizePartFace, resizeUnitFace } from '../domain/transforms'
 import type { PartFace } from '../domain/transforms'
 import type { Axis, FurnitureProjectV2, Position, Selection } from '../domain/types'
+import { isFinitePosition } from '../domain/validation'
 import { axes, axisRoundoff, coordinateRoundoff, getPlacementGeometry, hasBroadPhaseOverlap, roundoff, signedOverlap, translateAabb } from './aabb'
 import type { Aabb, BoundedPart, PlacementOptions } from './aabb'
 
@@ -11,8 +13,10 @@ const sides = ['min', 'max'] as const
 export interface MoveTransform {
   type: 'move'
   axes: readonly Axis[]
-  /** Pointer translation relative to the drag start, in mm. */
+  /** Translation relative to the drag start, in mm. */
   delta: Position
+  /** Face-snapped position for preview and commit. Child parts use unit-local coordinates; other entities use world coordinates. */
+  position?: Position
 }
 
 export interface ResizeTransform {
@@ -32,7 +36,7 @@ export interface FaceCandidate {
   moving: BoundedPart
   target: BoundedPart
   correction: number
-  /** Delta from the drag start that puts the two planes together. */
+  /** Difference between the two face coordinates at the drag start. */
   delta: number
   projectedArea: number
 }
@@ -183,12 +187,43 @@ function tryResize(project: FurnitureProjectV2, selection: Selection, face: Part
 
 function validResizeCandidate(project: FurnitureProjectV2, selection: Selection, face: PartFace, candidate: FaceCandidate): boolean {
   const resized = tryResize(project, selection, face, candidate.delta)
-  if (!resized) return false
-  const { moving } = getPlacementGeometry(resized, selection, { exclude: () => true })
+  return !!resized && matchesCandidate(resized, selection, candidate)
+}
+
+function matchesCandidate(project: FurnitureProjectV2, selection: Selection, candidate: FaceCandidate): boolean {
+  const { axis, movingSide, targetSide, target } = candidate
+  const { moving } = getPlacementGeometry(project, selection, { exclude: () => true })
   const part = moving?.parts.find(({ selection }) => selection.partId === candidate.moving.selection.partId)
-  if (!part || faceDelta(part.bounds, face.side, candidate.target.bounds, candidate.targetSide, face.axis) !== 0) return false
-  const projected = projection(part.bounds, candidate.target.bounds, face.axis)
+  if (!part || faceDelta(part.bounds, movingSide, target.bounds, targetSide, axis) !== 0) return false
+  const projected = projection(part.bounds, target.bounds, axis)
   return projected.overlaps || (candidate.kind === 'alignment' && candidate.projectedArea === 0 && projected.nearby)
+}
+
+function resolveMovePosition(
+  project: FurnitureProjectV2, selection: NonNullable<Selection>, grid: Position, candidate: FaceCandidate,
+): Position | undefined {
+  const owner = project.units.find(({ id }) => id === selection.unitId)
+  const part = (owner?.parts ?? project.looseParts).find(({ id }) => id === candidate.moving.selection.partId)
+  if (!part) return
+  const start = selection.type === 'unit' ? owner?.position : part.localPosition
+  if (!start) return
+  const position = { x: start.x + grid.x, y: start.y + grid.y, z: start.z + grid.z }
+  const { axis, movingSide, targetSide, target } = candidate
+
+  if (candidate.delta === 0) {
+    position[axis] = start[axis]
+  } else {
+    // Solve in the coordinate space of the domain command. Adding a long drag to its start can cancel digits.
+    const movingPart = selection.type === 'unit' ? part : { ...part, localPosition: { x: 0, y: 0, z: 0 } }
+    const offset = getFinishedPartBounds(movingPart)[movingSide][axis]
+    const fixedOwner = selection.type === 'part' ? (owner?.position[axis] ?? 0) : 0
+    position[axis] = (target.bounds[targetSide][axis] - fixedOwner) - offset
+  }
+
+  if (!isFinitePosition(position)) return
+  const moved = selection.type === 'unit'
+    ? moveUnit(project, selection.unitId, position) : movePart(project, selection, position)
+  if (matchesCandidate(moved, selection, candidate)) return position
 }
 
 export type SnapResult<T extends SnapTransform> =
@@ -208,15 +243,19 @@ export function snapTransform(
   }
   const candidates = options.faceSnap === false ? [] : findCompatibleFaces(project, selection, transform, options)
   if (transform.type === 'move') {
-    const [snap] = candidates
     const delta = gridMove(transform)
-    if (snap) delta[snap.axis] = snap.delta
-    return { transform: { ...transform, delta }, ...(snap && { snap }) }
+    const grid: MoveTransform = { type: 'move', axes: transform.axes, delta }
+    if (selection) {
+      for (const snap of candidates) {
+        const position = resolveMovePosition(project, selection, delta, snap)
+        if (position) return { transform: { ...grid, delta: { ...delta, [snap.axis]: snap.delta }, position }, snap }
+      }
+    }
+    return { transform: grid }
   }
   const [snap] = candidates
   if (snap) return { transform: { ...transform, delta: snap.delta }, snap }
   const grid = snapGridDelta(transform.delta)
   if (tryResize(project, selection, transform.face, grid)) return { transform: { ...transform, delta: grid } }
-  if (grid !== transform.delta && tryResize(project, selection, transform.face, transform.delta)) return { transform }
   return { reason: 'invalid-resize' }
 }
