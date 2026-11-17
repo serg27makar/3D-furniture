@@ -88,12 +88,13 @@ export function getFeedbackModel(
     const { axis, movingSide, targetSide } = snap
     // Opposing faces have complementary sides. The relation reports the moving side.
     if (targetSide === movingSide) return
-    for (const { relation, moving, target } of relations) {
+    for (const pair of relations) {
+      const { relation, moving, target } = pair
       if (relation.kind !== 'contact' || relation.contact.kind !== 'face') continue
       const { contact } = relation
       if (contact.axis === axis && contact.movingSide === movingSide
         && samePart(moving.selection, snap.moving.selection) && samePart(target.selection, snap.target.selection)) {
-        return contactFeedback(contact.bounds)
+        return unchangedJoint(pair, baseline) ? getNearbyFeedback(relations, baseline) : contactFeedback(contact.bounds)
       }
     }
     return
@@ -113,6 +114,10 @@ export function getFeedbackModel(
     return
   }
 
+  return getNearbyFeedback(relations, baseline)
+}
+
+function getNearbyFeedback(relations: readonly PlacementRelation[], baseline: readonly PlacementRelation[]): PlacementFeedback | undefined {
   let face: { area: Aabb; size: number } | undefined
   let gap: { from: Position; to: Position; distance: number } | undefined
   for (const pair of relations) {

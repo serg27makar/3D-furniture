@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { PerspectiveCamera, Vector3 } from 'three'
 import { addUnit } from '../src/domain/units'
-import { at, board, project } from '../src/test/placementFixtures'
+import { at, board, project, supportedBoardProject } from '../src/test/placementFixtures'
 
 async function openProject(page: Page, scene: ReturnType<typeof project>) {
   await page.goto('/')
@@ -131,6 +131,21 @@ test('outlines the captured stop while the moving board still touches a larger s
   const green: [number, number, number] = [103, 230, 165]
   await expect.poll(() => viewport.painted(green, 0.253, 0.5, 0.045, 5)).toBeGreaterThan(0)
   expect(await viewport.painted(green, 0.07, 0.4, 0.1, 5)).toBe(0)
+  await page.mouse.up()
+})
+
+test('shows the foreign gap while an XY drag preserves its sibling support contact', async ({ page }) => {
+  const viewport = await openProject(page, supportedBoardProject())
+  await selectBoard(page, 'Sliding board')
+  await viewport.move(0.08, 0.539, 0.009)
+  await page.mouse.down()
+  await viewport.move(0.1, 0.539, 0.009)
+  await expect(page.getByLabel('X, мм', { exact: true })).toHaveValue('20')
+  await expect(page.getByLabel('Y, мм', { exact: true })).toHaveValue('459')
+  await expect(page.getByLabel('Z, мм', { exact: true })).toHaveValue('9')
+  await expect(page.getByText('Зазор 13 мм', { exact: true })).toBeVisible()
+  await expect(page.getByText('Впритул', { exact: true })).toBeHidden()
+  await expect.poll(() => viewport.painted([244, 211, 94], 0.02, 0.459, 0.1155, 4)).toBeGreaterThan(0)
   await page.mouse.up()
 })
 

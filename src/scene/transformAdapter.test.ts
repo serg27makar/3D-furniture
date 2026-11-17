@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { Position } from '../domain/types'
 import { useEditorStore } from '../editor/store'
 import { analyzePlacement } from '../geometry/relations'
-import { at, board, pickPart, project, unit } from '../test/placementFixtures'
+import { at, board, pickPart, project, supportedBoardProject, unit } from '../test/placementFixtures'
+import { getFeedbackModel } from './feedbackModel'
 import { beginMoveDrag, getMoveTarget } from './transformAdapter'
 
 const state = useEditorStore.getState
@@ -90,6 +91,31 @@ describe('a Move drag', () => {
     drag.commit()
     expect(state().project).toBe(preview)
     expect(state().history.undoStack).toHaveLength(1)
+  })
+
+  it('reports the foreign gap during an XY drag that preserves a zero-delta sibling contact', () => {
+    state().replaceProject(supportedBoardProject())
+    const selection = pickPart('Sliding board', 'Cabinet')
+    state().selectPart(selection.partId, selection.unitId)
+    const target = selectedTarget()
+    const drag = beginMoveDrag(target, 'XY', null)
+    try {
+      drag.preview({ ...target.origin, x: 0.02 })
+      const { project, preview } = state()
+      expect(project.units[0].parts[0].localPosition).toEqual(at(20, 459, 9))
+      expect(preview?.snap).toMatchObject({
+        kind: 'contact', axis: 'y', delta: 0, movingSide: 'min', targetSide: 'max',
+        target: { selection: pickPart('Sibling support', 'Cabinet') },
+      })
+      const baseline = analyzePlacement(preview!.project, selection, { maxGap: 15 })
+      const relations = analyzePlacement(project, selection, { maxGap: 15 })
+      expect(getFeedbackModel(relations, preview?.snap, baseline)).toEqual({
+        kind: 'gap', color: '#f4d35e', label: 'Зазор 13 мм',
+        from: at(20, 459, 109), to: at(20, 459, 122),
+      })
+    } finally {
+      drag.cancel()
+    }
   })
 
   it('keeps grid movement when face capture is disabled for the session', () => {

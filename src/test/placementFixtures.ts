@@ -26,3 +26,10 @@ export const pickPart = (partId: string, unitId?: string) => ({
 })
 
 export const pickUnit = (unitId: string) => ({ type: 'unit' as const, unitId })
+
+export function supportedBoardProject() {
+  const moving = board('Sliding board', at(0, 459, 9), 200, 100, 200)
+  const support = board('Sibling support', at(0, 359, 9), 1000, 100, 300)
+  const panel = board('Foreign panel', at(20, 459, 172), 400, 70, 100)
+  return project([panel], [unit('Cabinet', at(0, 0, 0), [moving, support])])
+}
