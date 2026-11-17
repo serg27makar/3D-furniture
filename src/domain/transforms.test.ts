@@ -122,6 +122,91 @@ describe('domain transforms', () => {
     expect(resized.units[1]).toBe(project.units[1])
   })
 
+  it.each([
+    { axis: 'x', side: 'max', delta: 100, dimension: 'width', role: 'left', moved: 500, custom: -600, min: -611, max: 509 },
+    { axis: 'x', side: 'min', delta: 60, dimension: 'width', role: 'left', moved: 500, custom: -600, min: -611, max: 509 },
+    { axis: 'y', side: 'max', delta: -40, dimension: 'height', role: 'top', moved: 1000, custom: -120, min: -131, max: 1009 },
+    { axis: 'y', side: 'min', delta: -50, dimension: 'height', role: 'top', moved: 1000, custom: -120, min: -131, max: 1009 },
+    { axis: 'z', side: 'max', delta: 70, dimension: 'depth', role: 'back', moved: 300, custom: -300, min: -311, max: 309 },
+    { axis: 'z', side: 'min', delta: 40, dimension: 'depth', role: 'back', moved: 300, custom: -300, min: -311, max: 309 },
+  ] as const)('moves the actual $axis $side face of an edited unit by $delta mm', ({ axis, side, delta, dimension, role, moved, custom, min, max }) => {
+    const { project, cabinet } = cabinetFixture()
+    const stock = cabinet.parts.find((part) => part.role === role)!
+    const edited = { ...stock, localPosition: { ...stock.localPosition, [axis]: moved } }
+    const customPart: PartV2 = {
+      ...stock, id: 'made-to-fit', role: 'made-to-fit', thicknessAxis: axis,
+      localPosition: { ...stock.localPosition, [axis]: custom },
+      dimensions: { ...stock.dimensions, [dimension]: 22 },
+      material: { ...stock.material, thickness: 22 },
+    }
+    const position = { x: 123, y: -250, z: 315 }
+    const parts = cabinet.parts.map((part) => part === stock ? edited : part).concat(customPart)
+    const starting = { ...project, units: [{ ...cabinet, position, parts }, project.units[1]] }
+
+    const resized = resizeUnitFace(starting, cabinet.id, { axis, side }, delta)
+    const unit = resized.units[0]
+    const bounds = unit.parts.map(getFinishedPartBounds)
+    const targetMin = min + position[axis] + (side === 'min' ? delta : 0)
+    const targetMax = max + position[axis] + (side === 'max' ? delta : 0)
+    expect(Math.min(...bounds.map((part) => part.min[axis])) + unit.position[axis]).toBeCloseTo(targetMin, 9)
+    expect(Math.max(...bounds.map((part) => part.max[axis])) + unit.position[axis]).toBeCloseTo(targetMax, 9)
+    expect(unit.params[dimension]).toBeCloseTo(cabinet.params[dimension] * ((targetMax - targetMin) / (max - min)), 9)
+    expect(unit.parts.map((part) => part.id)).toEqual(parts.map((part) => part.id))
+    expect(unit.parts.find((part) => part.id === edited.id)?.dimensions[dimension]).toBe(18)
+    expect(unit.parts.find((part) => part.id === customPart.id)).toMatchObject({
+      dimensions: customPart.dimensions, material: customPart.material, thicknessAxis: axis,
+    })
+    expect(resized.units[1]).toBe(project.units[1])
+  })
+
+  it('extends a custom broad part that defines both finished faces and keeps its banding thickness', () => {
+    const { project, cabinet, shelf } = cabinetFixture()
+    const custom: PartV2 = {
+      ...shelf, id: 'extra-shelf', role: 'extra-shelf',
+      dimensions: { ...shelf.dimensions, width: 1040 },
+      edgeBanding: { sides: ['minU'], thickness: 2, includedInFinishedSize: false },
+    }
+    const starting = { ...project, units: [{ ...cabinet, parts: [...cabinet.parts, custom] }, project.units[1]] }
+
+    const resized = resizeUnitFace(starting, cabinet.id, { axis: 'x', side: 'max' }, 100)
+    const unit = resized.units[0]
+    const after = unit.parts.find((part) => part.id === custom.id)!
+    const bounds = getFinishedPartBounds(after)
+    expect(bounds.min.x + unit.position.x).toBeCloseTo(-522, 9)
+    expect(bounds.max.x + unit.position.x).toBeCloseTo(620, 9)
+    expect(after.dimensions).toMatchObject({ width: 1140, height: 18, depth: 402 })
+    expect(after.edgeBanding).toBe(custom.edgeBanding)
+  })
+
+  it('lets a broad part move the dragged face while a thickness-spanning part stays anchored', () => {
+    const { project, cabinet, shelf } = cabinetFixture()
+    const left = cabinet.parts.find((part) => part.role === 'left')!
+    const wall = { ...left, localPosition: { ...left.localPosition, x: 0 } }
+    const broad: PartV2 = {
+      ...shelf, id: 'broad', role: 'broad', kind: 'board',
+      dimensions: { ...shelf.dimensions, width: 18 },
+    }
+    const starting = { ...project, units: [{ ...cabinet, parts: [wall, broad] }, project.units[1]] }
+
+    const resized = resizeUnitFace(starting, cabinet.id, { axis: 'x', side: 'max' }, 20)
+    const unit = resized.units[0]
+    const [afterWall, afterBroad] = unit.parts.map(getFinishedPartBounds)
+    expect(unit.parts[0].dimensions.width).toBe(18)
+    expect(unit.parts[1].dimensions.height).toBe(18)
+    expect(afterWall.min.x + unit.position.x).toBeCloseTo(-9, 9)
+    expect(afterBroad.min.x + unit.position.x).toBeCloseTo(-9, 9)
+    expect(afterBroad.max.x + unit.position.x).toBeCloseTo(29, 9)
+  })
+
+  it('rejects an envelope change when the sole part spans both faces with its thickness', () => {
+    const { project, cabinet } = cabinetFixture()
+    const left = cabinet.parts.find((part) => part.role === 'left')!
+    const starting = { ...project, units: [{ ...cabinet, parts: [left] }, project.units[1]] }
+
+    expect(() => resizeUnitFace(starting, cabinet.id, { axis: 'x', side: 'max' }, 100)).toThrow(/Товщина/)
+    expect(starting.units[0].parts[0].dimensions.width).toBe(18)
+  })
+
   it('preserves imported cabinet and part thickness during an envelope resize', () => {
     const base: FurnitureProjectV2 = { version: 2, name: 'Imported', units: [], looseParts: [] }
     const generated = addUnit(base, 'cabinet', { panelThickness: 22 })
@@ -135,7 +220,8 @@ describe('domain transforms', () => {
     }
 
     const result = resizeUnitFace(imported, cabinet.id, { axis: 'x', side: 'max' }, 50)
-    expect(result.units[0].params).toMatchObject({ width: 850, panelThickness: 22 })
+    expect(result.units[0].params.panelThickness).toBe(22)
+    expect(result.units[0].params.width).toBeCloseTo(800 + 50 * (800 / 801), 9)
     expect(result.units[0].parts.find((part) => part.id === right.id))
       .toMatchObject({ dimensions: { width: 24 }, material: { thickness: 24 }, thicknessAxis: 'x' })
   })

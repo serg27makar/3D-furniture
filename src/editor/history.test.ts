@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import { getFinishedPartBounds } from '../domain/edgeBanding'
 import { useEditorStore } from './store'
 
 const state = useEditorStore.getState
@@ -129,6 +130,42 @@ describe('editor history', () => {
     expect(state().project).toBe(before)
     state().redo()
     expect(state().project).toBe(after)
+  })
+
+  it('moves the actual face of an edited cabinet in repeated preview frames and commits one resize', () => {
+    const cabinet = addCabinet()
+    const original = state().project
+    const left = cabinet.parts.find((part) => part.role === 'left')!
+    state().movePart({ type: 'part', unitId: cabinet.id, partId: left.id }, { ...left.localPosition, x: 500 })
+    const before = state().project
+    const token = state().beginPreview()
+    const face = { axis: 'x', side: 'max' } as const
+    const worldX = () => {
+      const unit = state().project.units[0]
+      const bounds = unit.parts.map(getFinishedPartBounds)
+      return [
+        Math.min(...bounds.map((part) => part.min.x)) + unit.position.x,
+        Math.max(...bounds.map((part) => part.max.x)) + unit.position.x,
+      ]
+    }
+
+    state().resizeUnitFace(cabinet.id, face, 50, token)
+    expect(worldX()[0]).toBeCloseTo(-400, 9)
+    expect(worldX()[1]).toBeCloseTo(559, 9)
+    state().resizeUnitFace(cabinet.id, face, 100, token)
+    expect(worldX()[0]).toBeCloseTo(-400, 9)
+    expect(worldX()[1]).toBeCloseTo(609, 9)
+    state().commitPreview(token)
+    const after = state().project
+
+    state().undo()
+    expect(state().project).toBe(before)
+    state().undo()
+    expect(state().project).toBe(original)
+    state().redo()
+    state().redo()
+    expect(state().project).toBe(after)
+    expect(worldX()[1]).toBeCloseTo(609, 9)
   })
 
   it('preserves redo when a drag returns to its start or a resize is rejected', () => {

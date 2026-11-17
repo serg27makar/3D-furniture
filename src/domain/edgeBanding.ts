@@ -32,3 +32,17 @@ export function getFinishedPartBounds(part: PartV2): { min: Position; max: Posit
   }
   return { min, max }
 }
+
+// Include banding when using the unit's physical envelope for a transform or its cage.
+export function getFinishedUnitBounds(parts: readonly PartV2[]): ReturnType<typeof getFinishedPartBounds> | undefined {
+  if (parts.length === 0) return
+  const bounds = getFinishedPartBounds(parts[0])
+  for (const part of parts.slice(1)) {
+    const partBounds = getFinishedPartBounds(part)
+    for (const axis of ['x', 'y', 'z'] as const) {
+      bounds.min[axis] = Math.min(bounds.min[axis], partBounds.min[axis])
+      bounds.max[axis] = Math.max(bounds.max[axis], partBounds.max[axis])
+    }
+  }
+  return bounds
+}

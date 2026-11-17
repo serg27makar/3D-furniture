@@ -1,4 +1,4 @@
-import { getFinishedPartBounds } from './edgeBanding'
+import { getFinishedPartBounds, getFinishedUnitBounds } from './edgeBanding'
 import { isPartV2 } from './migrateProject'
 import type { Axis, FurnitureProjectV2, PartV2, Position, Selection } from './types'
 import { moveUnit, resizeUnit } from './units'
@@ -39,36 +39,100 @@ export function movePart(project: FurnitureProjectV2, selection: PartSelection, 
   })
 }
 
-function unitFaceCoordinate(parts: PartV2[], axis: Axis, side: PartFace['side']): number {
-  const extreme = side === 'min' ? Math.min : Math.max
-  return parts.reduce((edge, part) => extreme(edge, getFinishedPartBounds(part)[side][axis]), side === 'min' ? Infinity : -Infinity)
+interface AxisInterval {
+  min: number
+  max: number
 }
 
-// Regenerate the envelope and apply the anchoring offset in the same operation.
-export function resizeUnitFace(project: FurnitureProjectV2, unitId: string, { axis, side }: PartFace, delta: number): FurnitureProjectV2 {
+function fitPartToEnvelope(
+  part: PartV2, original: PartV2, face: PartFace, start: AxisInterval, target: AxisInterval, tolerance: number,
+): PartV2 {
+  const { axis, side } = face
+  const originalBounds = getFinishedPartBounds(original)
+  const bounds = getFinishedPartBounds(part)
+  const atMin = originalBounds.min[axis] === start.min
+  const atMax = originalBounds.max[axis] === start.max
+  const minShift = target.min - bounds.min[axis]
+  const maxShift = target.max - bounds.max[axis]
+  let dimensionChange = 0
+  let shift: number
+
+  if (atMin && atMax && part.thicknessAxis !== axis) {
+    dimensionChange = maxShift - minShift
+    shift = minShift + dimensionChange / 2
+  } else {
+    // Fit single-face parts to their edge, and keep a thickness-spanning part on the stationary side.
+    if (minShift - maxShift > tolerance) throw new Error('Габарит не вміщує наявну деталь')
+    if (atMin && (!atMax || side === 'max')) shift = minShift
+    else if (atMax) shift = maxShift
+    else shift = Math.min(maxShift, Math.max(minShift, 0))
+  }
+  if (shift === 0 && dimensionChange === 0) return part
+
+  const dimension = dimensionByAxis[axis]
+  const fitted = {
+    ...part,
+    localPosition: { ...part.localPosition, [axis]: part.localPosition[axis] + shift },
+    dimensions: dimensionChange === 0
+      ? part.dimensions
+      : { ...part.dimensions, [dimension]: part.dimensions[dimension] + dimensionChange },
+  }
+  if (!isPartV2(fitted)) throw new Error('Габарит залишає некоректні розміри деталі')
+  return fitted
+}
+
+// Regenerate the nominal layout in proportion to the actual span, then align the parts that define its faces.
+export function resizeUnitFace(project: FurnitureProjectV2, unitId: string, face: PartFace, delta: number): FurnitureProjectV2 {
+  const { axis, side } = face
   const index = project.units.findIndex((unit) => unit.id === unitId)
   if (index === -1 || delta === 0) return project
   const unit = project.units[index]
-  const dimension = dimensionByAxis[axis]
-  const resized = resizeUnit(project, unitId, { [dimension]: unit.params[dimension] + (side === 'max' ? delta : -delta) })
-  const next = resized.units[index]
+  const bounds = getFinishedUnitBounds(unit.parts)
+  if (!bounds) return project
 
-  const before = new Map(unit.parts.map((part) => [part.id, part]))
-  const thicknessChanged = next.parts.some((part) => {
-    const original = before.get(part.id)
-    if (!original) return false
-    const thickness = dimensionByAxis[original.thicknessAxis]
-    return part.thicknessAxis !== original.thicknessAxis || part.dimensions[thickness] !== original.dimensions[thickness]
-      || part.material.thickness !== original.material.thickness
-  })
-  if (thicknessChanged || next.params.panelThickness !== unit.params.panelThickness) {
+  const start = { min: bounds.min[axis], max: bounds.max[axis] }
+  const span = start.max - start.min
+  const spanChange = side === 'max' ? delta : -delta
+  const targetSpan = span + spanChange
+  if (!Number.isFinite(targetSpan) || span <= 0 || targetSpan <= 0) throw new Error('Некоректні габарити меблів')
+
+  // Preserve the unit origin's fractional position relative to the anchored face.
+  const anchor = side === 'max' ? start.min : start.max
+  const offset = -spanChange * (anchor / span)
+  const target = {
+    min: start.min + (side === 'min' ? delta : 0) - offset,
+    max: start.max + (side === 'max' ? delta : 0) - offset,
+  }
+  const tolerance = 8 * Number.EPSILON * Math.max(1, Math.abs(target.min), Math.abs(target.max))
+  const dimension = dimensionByAxis[axis]
+  const nominalSize = unit.params[dimension]
+  const resized = resizeUnit(project, unitId, { [dimension]: nominalSize + spanChange * (nominalSize / span) })
+  const next = resized.units[index]
+  if (next.params.panelThickness !== unit.params.panelThickness) {
     throw new Error('Товщина плити змінюється у властивостях')
   }
 
-  if (unit.parts.length === 0) return resized
-  const anchoredSide = side === 'min' ? 'max' : 'min'
-  const offset = unitFaceCoordinate(unit.parts, axis, anchoredSide) - unitFaceCoordinate(next.parts, axis, anchoredSide)
-  return moveUnit(resized, unitId, { ...unit.position, [axis]: unit.position[axis] + offset })
+  const originals = new Map(unit.parts.map((part) => [part.id, part]))
+  const parts = next.parts.map((part) => {
+    const original = originals.get(part.id)
+    if (!original) return part
+    const thickness = dimensionByAxis[original.thicknessAxis]
+    if (part.thicknessAxis !== original.thicknessAxis || part.dimensions[thickness] !== original.dimensions[thickness]
+      || part.material.thickness !== original.material.thickness) {
+      throw new Error('Товщина плити змінюється у властивостях')
+    }
+    return fitPartToEnvelope(part, original, face, start, target, tolerance)
+  })
+  const fitted = getFinishedUnitBounds(parts)
+  if (!fitted || Math.abs(fitted.min[axis] - target.min) > tolerance || Math.abs(fitted.max[axis] - target.max) > tolerance) {
+    throw new Error('Товщина або розміри наявних деталей обмежують габарити меблів')
+  }
+
+  const position = { ...unit.position, [axis]: unit.position[axis] + offset }
+  if (!isFinitePosition(position)) throw new Error('Некоректне положення меблів')
+  const units = [...resized.units]
+  units[index] = { ...next, parts, position }
+  return { ...resized, units }
 }
 
 // Delta is the signed displacement of the moving face along the axis, in millimeters.
