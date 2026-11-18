@@ -121,18 +121,34 @@ export function addUnit(project: FurnitureProjectV2, templateId: string, overrid
   const params = { ...template.defaultParams, ...overrides }
   if (!Object.values(params).every(Number.isFinite)) throw new Error('Некоректні параметри шаблону')
   template.validate(params)
+  return addUnitFromParts(project, {
+    name: template.name,
+    templateId: template.id,
+    templateVersion: template.version,
+    params,
+    parts: template.generate(params),
+  })
+}
+
+type UnitBlueprint = Omit<FurnitureUnit, 'id' | 'position' | 'parts'> & { parts: Omit<PartV2, 'id'>[] }
+
+export function addUnitFromParts(
+  project: FurnitureProjectV2,
+  blueprint: UnitBlueprint,
+  idBase = blueprint.templateId,
+): FurnitureProjectV2 {
   const ids = projectEntityIds(project)
-  const id = reserveId(ids, template.id)
-  const parts = template.generate(params).map((part) => ({
+  const id = reserveId(ids, idBase)
+  const parts = blueprint.parts.map((part) => ({
     ...structuredClone(part), id: reserveId(ids, `${id}-${part.role}`),
   }))
   if (!parts.every(isPartV2)) throw new Error('Шаблон створив некоректну деталь')
   const unit: FurnitureUnit = {
     id,
-    name: uniqueName(project, template.name),
-    templateId: template.id,
-    templateVersion: template.version,
-    params,
+    name: uniqueName(project, blueprint.name),
+    templateId: blueprint.templateId,
+    templateVersion: blueprint.templateVersion,
+    params: { ...blueprint.params },
     parts,
     position: findFreePosition(project, parts),
   }
