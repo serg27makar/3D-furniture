@@ -27,6 +27,18 @@ export const pickPart = (partId: string, unitId?: string) => ({
 
 export const pickUnit = (unitId: string) => ({ type: 'unit' as const, unitId })
 
+export function bandingOverflowFixtures() {
+  const loose = board('Loose', at(1e308, 20, 0), 800, 40, 300)
+  loose.edgeBanding.sides = ['maxU']
+  const child = board('Child', at(5e307, 20, 0), 800, 40, 300)
+  child.edgeBanding.sides = ['maxU']
+  const owner = unit('Large unit', at(1e308, 0, 0), [child])
+  return [
+    { name: 'loose part', initialProject: project([loose]), part: loose, owner: undefined, invalidThickness: 1e308 },
+    { name: 'translated unit part', initialProject: project([], [owner]), part: child, owner, invalidThickness: 4e307 },
+  ]
+}
+
 export function supportedBoardProject() {
   const moving = board('Sliding board', at(0, 459, 9), 200, 100, 200)
   const support = board('Sibling support', at(0, 359, 9), 1000, 100, 300)

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { partAabb } from '../geometry/aabb'
 import { parseProjectV2, serializeProject } from '../persistence/projectFile'
-import { at, board, project } from '../test/placementFixtures'
+import { at, bandingOverflowFixtures, board, project } from '../test/placementFixtures'
 import { calculateBandLength, calculateFinishedSize, calculateRawCutSize } from './edgeBanding'
 import { isPartV2 } from './migrateProject'
 import type { Axis, Dimensions, EdgeBandingSide, PartV2 } from './types'
@@ -92,8 +92,21 @@ it('rejects an overflowing finished size derived from finite inputs', () => {
   expect(isPartV2(part)).toBe(false)
 })
 
-it('rejects an overflowing band length derived from finite dimensions', () => {
-  const part = panel('y', ['minV', 'maxV'], false)
-  part.dimensions.width = Number.MAX_VALUE
-  expect(isPartV2(part)).toBe(false)
+it.each(bandingOverflowFixtures())('rejects file geometry outside world range for a $name', ({ part, owner, invalidThickness }) => {
+  const invalidPart = { ...part, edgeBanding: { ...part.edgeBanding, thickness: invalidThickness } }
+  expect(Number.isFinite(calculateFinishedSize(invalidPart).width)).toBe(true)
+  if (owner) expect(() => partAabb(invalidPart)).not.toThrow()
+  expect(() => partAabb(invalidPart, owner?.position)).toThrow(RangeError)
+
+  const invalid = owner ? project([], [{ ...owner, parts: [invalidPart] }]) : project([invalidPart])
+  expect(parseProjectV2(serializeProject(invalid)).ok).toBe(false)
+})
+
+it('opens and round-trips an existing project with valid geometry and an overflowing band length', () => {
+  const part = panel('y', ['minV', 'maxV'], true)
+  part.dimensions.width = 1e308
+  expect(partAabb(part).max.x).toBe(5e307)
+  expect(calculateBandLength(part)).toBe(Infinity)
+  const saved = project([part])
+  expect(parseProjectV2(serializeProject(saved))).toEqual({ ok: true, project: saved })
 })

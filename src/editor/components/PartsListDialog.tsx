@@ -41,7 +41,7 @@ export function PartsListDialog({ open, onClose }: { open: boolean; onClose: () 
                     <td>{part.material.name}</td>
                     <td>{sides.map((side) => bandingSideLabel(part.thicknessAxis, side)).join(', ') || '—'}</td>
                     <td>{sides.length ? millimeters.format(part.edgeBanding.thickness) : '—'}</td>
-                    <td>{millimeters.format(bandLength)}</td>
+                    <td>{Number.isFinite(bandLength) ? millimeters.format(bandLength) : 'Поза діапазоном'}</td>
                   </tr>
                 )
               })}

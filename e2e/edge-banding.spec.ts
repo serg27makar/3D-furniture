@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { bandingOverflowFixtures, project } from '../src/test/placementFixtures'
 
 test('bands a board with keyboard and numeric properties, then saves and reopens it', async ({ page }) => {
   await page.goto('/')
@@ -46,3 +47,33 @@ test('bands a board with keyboard and numeric properties, then saves and reopens
   await expect(thickness).toHaveValue('2.5')
   await readSpec('800 × 40 × 300', '800 × 40 × 297,5')
 })
+
+for (const { name, initialProject, part, owner, invalidThickness } of bandingOverflowFixtures()) {
+  test(`rejects an out-of-range banding edit and import for a ${name}`, async ({ page }) => {
+    await page.goto('/')
+    const file = page.locator('input[type=file]')
+    const upload = (saved: ReturnType<typeof project>) => file.setInputFiles({
+      name: 'banding-range.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(saved)),
+    })
+    await upload(initialProject)
+    const row = page.getByRole('button', { name: part.name, exact: true })
+    await row.click()
+    const thickness = page.getByRole('textbox', { name: 'Товщина кромки, мм' })
+    await thickness.fill(String(invalidThickness))
+    await thickness.press('Enter')
+    const alert = page.getByRole('alert')
+    const undo = page.getByRole('button', { name: 'Скасувати', exact: true })
+    await expect(alert).toBeVisible()
+    await expect(thickness).toHaveValue('1')
+    await expect(undo).toBeDisabled()
+
+    await thickness.fill('2')
+    await thickness.press('Enter')
+    await expect(undo).toBeEnabled()
+    const invalidPart = { ...part, edgeBanding: { ...part.edgeBanding, thickness: invalidThickness } }
+    await upload(owner ? project([], [{ ...owner, parts: [invalidPart] }]) : project([invalidPart]))
+    await expect(alert).toHaveText(/Файл має невідомий або пошкоджений формат/)
+    await expect(thickness).toHaveValue('2')
+    await expect(undo).toBeEnabled()
+  })
+}

@@ -1,6 +1,6 @@
 import { getFinishedPartBounds } from '../domain/edgeBanding'
 import type { Axis, FurnitureProjectV2, FurnitureUnit, PartV2, Position, Selection } from '../domain/types'
-import { isFinitePosition, validateDimensions } from '../domain/validation'
+import { hasFiniteOrderedBounds, isFinitePosition, translateBounds, validateDimensions } from '../domain/validation'
 
 export interface Aabb {
   min: Position
@@ -17,7 +17,7 @@ export function roundoff(...values: number[]): number {
 }
 
 export function assertValidAabb({ min, max, uncertainty }: Aabb): void {
-  if (!isFinitePosition(min) || !isFinitePosition(max) || axes.some((axis) => min[axis] > max[axis])
+  if (!hasFiniteOrderedBounds({ min, max })
     || (uncertainty && (!isFinitePosition(uncertainty) || axes.some((axis) => uncertainty[axis] < 0)))) {
     throw new RangeError('AABB bounds must be finite and ordered')
   }
@@ -26,10 +26,9 @@ export function assertValidAabb({ min, max, uncertainty }: Aabb): void {
 export function translateAabb(bounds: Aabb, offset: Position): Aabb {
   assertValidAabb(bounds)
   if (!isFinitePosition(offset)) throw new RangeError('AABB translation must be finite')
-  const translate = ({ x, y, z }: Position) => ({ x: x + offset.x, y: y + offset.y, z: z + offset.z })
   const tolerance = (axis: Axis) => (bounds.uncertainty?.[axis] ?? 0) + roundoff(bounds.min[axis], bounds.max[axis], offset[axis])
   const translated = {
-    min: translate(bounds.min), max: translate(bounds.max), uncertainty: { x: tolerance('x'), y: tolerance('y'), z: tolerance('z') },
+    ...translateBounds(bounds, offset), uncertainty: { x: tolerance('x'), y: tolerance('y'), z: tolerance('z') },
   }
   assertValidAabb(translated)
   return translated

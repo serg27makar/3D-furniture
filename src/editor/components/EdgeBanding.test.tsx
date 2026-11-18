@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Axis, PartV2 } from '../../domain/types'
-import { at, board, project, unit } from '../../test/placementFixtures'
+import { at, bandingOverflowFixtures, board, project, unit } from '../../test/placementFixtures'
 import { useEditorStore } from '../store'
 import { PartsListDialog } from './PartsListDialog'
 import { PropertiesPanel } from './PropertiesPanel'
@@ -73,6 +73,35 @@ describe('panel banding properties', () => {
     expect(field).toHaveValue('1')
     expect(state().error).toMatch(/заготовки/)
   })
+
+  it.each(bandingOverflowFixtures())('keeps the project and history when banding would put a $name outside world range',
+    ({ initialProject, part, owner, invalidThickness }) => {
+      state().replaceProject(initialProject)
+      state().selectPart(part.id, owner?.id)
+      const before = state()
+      act(() => state().updateSelected({ edgeBanding: { ...part.edgeBanding, thickness: invalidThickness } }))
+      expect(state().project).toBe(before.project)
+      expect(state().history).toBe(before.history)
+      expect(state().error).toBeTruthy()
+    },
+  )
+})
+
+it.each([
+  { name: 'one out-of-range row', profiles: [['minV', 'maxV']], overflowRows: 1 },
+  { name: 'two finite rows with an out-of-range total', profiles: [['minV'], ['maxV']], overflowRows: 0 },
+] as const)('reports $name without rendering infinity', ({ profiles, overflowRows }) => {
+  const parts = profiles.map((sides, index): PartV2 => ({
+    ...board(`Велика панель ${index + 1}`, at(0, 0, 0), 1e308, 18, 80),
+    edgeBanding: { sides: [...sides], thickness: 1, includedInFinishedSize: true },
+  }))
+  state().replaceProject(project(parts))
+  render(<PartsListDialog open onClose={() => undefined} />)
+  const dialog = screen.getByRole('dialog')
+  expect(within(dialog).getAllByRole('row', { name: /Велика панель/ })).toHaveLength(parts.length)
+  expect(within(dialog).queryAllByRole('cell', { name: 'Поза діапазоном' })).toHaveLength(overflowRows)
+  expect(within(dialog).getByText('Загальна довжина кромки поза допустимим діапазоном')).toBeInTheDocument()
+  expect(dialog).not.toHaveTextContent(/Infinity|∞/)
 })
 
 it('lists the finished cut, raw cut, sides and banding requirements for the whole project', () => {

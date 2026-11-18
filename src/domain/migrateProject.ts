@@ -1,4 +1,4 @@
-import { edgeBandingSides, validateEdgeBandingDimensions } from './edgeBanding'
+import { edgeBandingSides, hasValidFinishedPartBounds, hasValidUnitPartBounds, validateEdgeBandingDimensions } from './edgeBanding'
 import { createCabinetTemplate } from './templates/cabinet'
 import type { Axis, EdgeBandingSide, FurnitureProject, FurnitureProjectV2, FurnitureUnit, Part, PartV2, Position } from './types'
 import { isFinitePosition, validateDimensions } from './validation'
@@ -59,7 +59,7 @@ export function isPartV2(value: unknown): value is PartV2 {
     && isRecord(edgeBanding) && isArrayOf(edgeBanding.sides, isEdgeBandingSide)
     && new Set(edgeBanding.sides).size === edgeBanding.sides.length
     && typeof edgeBanding.thickness === 'number' && typeof edgeBanding.includedInFinishedSize === 'boolean'
-    && validateEdgeBandingDimensions(part).ok
+    && validateEdgeBandingDimensions(part).ok && hasValidFinishedPartBounds(part)
 }
 
 function isFurnitureUnit(value: unknown): value is FurnitureUnit {
@@ -68,7 +68,7 @@ function isFurnitureUnit(value: unknown): value is FurnitureUnit {
   return isNonBlank(unit.id) && isNonBlank(unit.name) && isNonBlank(unit.templateId)
     && Number.isInteger(unit.templateVersion) && unit.templateVersion > 0 && isFinitePosition(unit.position)
     && isRecord(unit.params) && Object.values(unit.params).every(Number.isFinite)
-    && isArrayOf(unit.parts, isPartV2)
+    && isArrayOf(unit.parts, isPartV2) && hasValidUnitPartBounds(unit)
 }
 
 function isProjectV2(value: unknown): value is FurnitureProjectV2 {

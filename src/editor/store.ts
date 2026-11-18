@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { validateEdgeBandingDimensions } from '../domain/edgeBanding'
+import { hasValidFinishedPartBounds, hasValidUnitPartBounds, validateEdgeBandingDimensions } from '../domain/edgeBanding'
 import { isPartV2, migrateProject } from '../domain/migrateProject'
 import { findCabinetShelfCenter, type CabinetParams } from '../domain/templates/cabinet'
 import { movePart, moveUnit, resizePartFace, resizeUnit, resizeUnitFace, type PartFace, type PartSelection } from '../domain/transforms'
@@ -122,6 +122,14 @@ function resetDocument(state: EditorState, project: FurnitureProjectV2): Partial
   }
 }
 
+function validateEditedBounds(previous: FurnitureProjectV2, project: FurnitureProjectV2): void {
+  const badLoosePart = project.looseParts.some((part, index) =>
+    part !== previous.looseParts[index] && !hasValidFinishedPartBounds(part))
+  const badUnitPart = project.units.some((unit, index) =>
+    unit !== previous.units[index] && !hasValidUnitPartBounds(unit))
+  if (badLoosePart || badUnitPart) throw new Error('Положення або габарити деталі поза допустимим діапазоном')
+}
+
 export const useEditorStore = create<EditorState>((set, get) => {
   const perform = (
     command: (state: EditorState) => Partial<DocumentSnapshot>,
@@ -137,6 +145,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         const before = snapshot(state.preview ?? state)
         const update = command(state.preview ? { ...state, ...before } : state)
         const project = update.project ?? before.project
+        if (project !== before.project) validateEditedBounds(before.project, project)
         if (token !== undefined) {
           accepted = true
           const preview = state.preview

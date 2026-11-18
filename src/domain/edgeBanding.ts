@@ -1,5 +1,5 @@
-import type { Axis, Dimensions, EdgeBanding, EdgeBandingSide, PartV2, Position, ValidationResult } from './types'
-import { validateDimensions } from './validation'
+import type { Axis, Dimensions, EdgeBanding, EdgeBandingSide, FurnitureUnit, PartV2, Position, ValidationResult } from './types'
+import { hasFiniteOrderedBounds, translateBounds, validateDimensions } from './validation'
 
 export const edgeBandingSides = ['minU', 'maxU', 'minV', 'maxV'] as const satisfies readonly EdgeBandingSide[]
 
@@ -62,8 +62,8 @@ export function validateEdgeBandingDimensions(part: BandingPart): ValidationResu
   if (!validateDimensions(calculateRawCutSize(part)).ok) {
     return { ok: false, message: 'Зменште товщину кромки, щоб розміри заготовки залишалися додатними' }
   }
-  if (!validateDimensions(calculateFinishedSize(part)).ok || !Number.isFinite(calculateBandLength(part))) {
-    return { ok: false, message: 'Розміри деталі з кромкою або довжина кромки поза допустимим діапазоном' }
+  if (!validateDimensions(calculateFinishedSize(part)).ok) {
+    return { ok: false, message: 'Розміри деталі з кромкою поза допустимим діапазоном' }
   }
   return { ok: true }
 }
@@ -90,6 +90,15 @@ export function getRawPartBounds(part: PositionedBandingPart) {
 
 export function getFinishedPartBounds(part: PositionedBandingPart) {
   return getPartBounds(part, part.edgeBanding.includedInFinishedSize ? 0 : 1)
+}
+
+export function hasValidFinishedPartBounds(part: PositionedBandingPart, ownerOffset?: Position): boolean {
+  const local = getFinishedPartBounds(part)
+  return hasFiniteOrderedBounds(local) && (!ownerOffset || hasFiniteOrderedBounds(translateBounds(local, ownerOffset)))
+}
+
+export function hasValidUnitPartBounds({ position, parts }: Pick<FurnitureUnit, 'position' | 'parts'>): boolean {
+  return parts.every((part) => hasValidFinishedPartBounds(part, position))
 }
 
 // Include banding when using the unit's physical envelope for a transform or its cage.
