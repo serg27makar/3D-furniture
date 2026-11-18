@@ -1,4 +1,9 @@
-import type { Dimensions, ValidationResult } from './types'
+import type { Dimensions, Position, ValidationResult } from './types'
+
+interface PositionedBounds {
+  min: Position
+  max: Position
+}
 
 export function validateDimensions(dimensions: Dimensions): ValidationResult {
   if (!dimensions || typeof dimensions !== 'object') return { ok: false, message: 'Відсутні розміри' }
@@ -11,4 +16,13 @@ export function validateDimensions(dimensions: Dimensions): ValidationResult {
 
 export function isFinitePosition(position: { x: number; y: number; z: number }): boolean {
   return !!position && Number.isFinite(position.x) && Number.isFinite(position.y) && Number.isFinite(position.z)
+}
+
+export function hasFiniteOrderedBounds({ min, max }: PositionedBounds): boolean {
+  return isFinitePosition(min) && isFinitePosition(max) && min.x <= max.x && min.y <= max.y && min.z <= max.z
+}
+
+export function translateBounds({ min, max }: PositionedBounds, offset: Position): PositionedBounds {
+  const translate = ({ x, y, z }: Position) => ({ x: x + offset.x, y: y + offset.y, z: z + offset.z })
+  return { min: translate(min), max: translate(max) }
 }

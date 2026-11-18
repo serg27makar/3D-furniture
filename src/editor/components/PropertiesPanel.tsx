@@ -1,34 +1,158 @@
-import { useEditorStore } from '../store'
+import { edgeBandingSides } from '../../domain/edgeBanding'
+import { getTemplate } from '../../domain/templates/registry'
+import type { Axis, Dimensions, EdgeBanding, FurnitureUnit, Position } from '../../domain/types'
+import { bandingSideLabel, partDimensionLabel, partDimensions } from '../dimensionLabels'
+import { getSelectedPart, useEditorStore } from '../store'
 import { NumberField } from './NumberField'
 import { materials } from '../factories'
 
-export function PropertiesPanel() {
-  const project = useEditorStore((state) => state.project)
-  const selectedId = useEditorStore((state) => state.selectedPartId)
-  const update = useEditorStore((state) => state.updateSelected)
-  const remove = useEditorStore((state) => state.deleteSelected)
-  const setMaterial = useEditorStore((state) => state.setSelectedMaterial)
-  const documentRevision = useEditorStore((state) => state.documentRevision)
-  const selected = project.parts.find((part) => part.id === selectedId)
-  if (!selected) return <aside className="panel properties empty"><div><h2>Властивості</h2><p>Виберіть деталь на сцені або додайте її з бібліотеки.</p></div></aside>
+function PositionFields({ position, onChange }: { position: Position; onChange: (axis: Axis, value: number) => void }) {
+  return (
+    <fieldset><legend>Положення</legend>
+      {(['x', 'y', 'z'] as const).map((axis) => (
+        <NumberField key={axis} label={`${axis.toUpperCase()}, мм`} value={position[axis]}
+          onCommit={(value) => onChange(axis, value)} />
+      ))}
+    </fieldset>
+  )
+}
 
-  const dimension = (key: 'width' | 'height' | 'depth') => (value: number) => update({ dimensions: { ...selected.dimensions, [key]: value } })
-  const position = (key: 'x' | 'y' | 'z') => (value: number) => update({ position: { ...selected.position, [key]: value } })
+const unitDimensions = {
+  width: 'Ширина, мм',
+  height: 'Висота, мм',
+  depth: 'Глибина, мм',
+  panelThickness: 'Товщина плити, мм',
+}
+
+type SaveTemplateHandler = (unit: FurnitureUnit, opener: HTMLButtonElement) => void
+
+function UnitProperties({ unit, onSaveTemplate }: { unit: FurnitureUnit; onSaveTemplate?: SaveTemplateHandler }) {
+  const moveUnit = useEditorStore((state) => state.moveUnit)
+  const resizeUnit = useEditorStore((state) => state.resizeUnit)
+  const duplicateUnit = useEditorStore((state) => state.duplicateUnit)
+  const removeUnit = useEditorStore((state) => state.removeUnit)
+  const template = getTemplate(unit.templateId, unit.templateVersion)
+  const sizeFields = Object.entries(unitDimensions).filter(([key]) => Object.hasOwn(unit.params, key))
+  const committedUnit = () => {
+    const { project, preview, selection } = useEditorStore.getState()
+    if (selection?.type !== 'unit' || selection.unitId !== unit.id) return
+    return (preview?.project ?? project).units.find(({ id }) => id === unit.id)
+  }
+
   return (
     <aside className="panel properties">
       <h2>Властивості</h2>
+      <div className="selection-name"><strong>{unit.name}</strong><span>меблева одиниця</span></div>
+      {template && sizeFields.length > 0 && (
+        <fieldset><legend>Габарити</legend>
+          {sizeFields.map(([key, label]) => (
+            <NumberField key={key} label={label} min={0} value={unit.params[key]}
+              onCommit={(value) => {
+                const current = committedUnit()
+                if (current && current.params[key] !== value) resizeUnit(unit.id, { [key]: value })
+              }} />
+          ))}
+        </fieldset>
+      )}
+      <PositionFields position={unit.position} onChange={(axis, value) => {
+        const current = committedUnit()
+        if (current && current.position[axis] !== value) moveUnit(unit.id, { ...current.position, [axis]: value })
+      }} />
+      <div className="unit-actions">
+        {onSaveTemplate && <button type="button" className="button secondary wide" onClick={(event) => {
+          const current = committedUnit()
+          if (current) onSaveTemplate(current, event.currentTarget)
+        }}>Зберегти як шаблон</button>}
+        <button type="button" className="button secondary" onClick={() => duplicateUnit(unit.id)}>Дублювати</button>
+        <button type="button" className="button danger" onClick={() => removeUnit(unit.id)}>Видалити</button>
+      </div>
+    </aside>
+  )
+}
+
+export function PropertiesPanel({ onSaveTemplate }: { onSaveTemplate?: SaveTemplateHandler }) {
+  const selected = useEditorStore((state) => getSelectedPart(state.project, state.selection))
+  const unit = useEditorStore(({ project, selection }) => selection?.type === 'unit'
+    ? project.units.find((candidate) => candidate.id === selection.unitId)
+    : undefined)
+  const update = useEditorStore((state) => state.updateSelected)
+  const remove = useEditorStore((state) => state.deleteSelected)
+  const setMaterial = useEditorStore((state) => state.setSelectedMaterial)
+  if (unit) return <UnitProperties key={unit.id} unit={unit} onSaveTemplate={onSaveTemplate} />
+  if (!selected) return <aside className="panel properties empty"><div><h2>Властивості</h2><p>Виберіть меблеву одиницю або деталь.</p></div></aside>
+
+  const committedPart = () => {
+    const { project, preview, selection } = useEditorStore.getState()
+    const current = getSelectedPart(preview?.project ?? project, selection)
+    return current?.id === selected.id ? current : undefined
+  }
+  const dimension = (key: keyof Dimensions) => (value: number) => {
+    const current = committedPart()
+    if (current && current.dimensions[key] !== value) update({ dimensions: { ...current.dimensions, [key]: value } })
+  }
+  const updateBanding = (change: (current: EdgeBanding) => EdgeBanding) => {
+    const current = committedPart()?.edgeBanding
+    if (!current) return
+    const edgeBanding = change(current)
+    if (edgeBanding !== current) update({ edgeBanding })
+  }
+  const currentMaterial = selected.material
+  const hasLibraryMaterial = materials.some((material) => material.id === currentMaterial.id)
+  return (
+    <aside key={selected.id} className="panel properties">
+      <h2>Властивості</h2>
       <div className="selection-name"><strong>{selected.name}</strong><span>{{ panel: 'панель', shelf: 'полиця', board: 'дошка', back: 'задня стінка' }[selected.kind]}</span></div>
       <fieldset><legend>Розміри</legend>
-        <NumberField key={`${selected.id}-width-${documentRevision}`} label="Ширина, мм" min={0.001} value={selected.dimensions.width} onCommit={dimension('width')} />
-        <NumberField key={`${selected.id}-height-${documentRevision}`} label="Висота, мм" min={0.001} value={selected.dimensions.height} onCommit={dimension('height')} />
-        <NumberField key={`${selected.id}-depth-${documentRevision}`} label="Глибина, мм" min={0.001} value={selected.dimensions.depth} onCommit={dimension('depth')} />
+        {(['x', 'y', 'z'] as const).map((axis) => {
+          const { key } = partDimensions[axis]
+          return <NumberField key={axis} label={partDimensionLabel(axis, selected.thicknessAxis)}
+            min={0.001} value={selected.dimensions[key]} onCommit={dimension(key)} />
+        })}
       </fieldset>
-      <fieldset><legend>Положення</legend>
-        <NumberField key={`${selected.id}-x-${documentRevision}`} label="X, мм" value={selected.position.x} onCommit={position('x')} />
-        <NumberField key={`${selected.id}-y-${documentRevision}`} label="Y, мм" value={selected.position.y} onCommit={position('y')} />
-        <NumberField key={`${selected.id}-z-${documentRevision}`} label="Z, мм" value={selected.position.z} onCommit={position('z')} />
+      <PositionFields position={selected.localPosition} onChange={(axis, value) => {
+        const current = committedPart()
+        if (current && current.localPosition[axis] !== value) update({ localPosition: { ...current.localPosition, [axis]: value } })
+      }} />
+      <fieldset className="banding-fields"><legend>Кромка</legend>
+        {edgeBandingSides.map((side) => (
+          <label key={side} className="banding-checkbox">
+            <input type="checkbox" checked={selected.edgeBanding.sides.includes(side)}
+              onChange={(event) => {
+                const checked = event.currentTarget.checked
+                updateBanding((current) => ({
+                  ...current,
+                  sides: edgeBandingSides.filter((candidate) => candidate === side ? checked : current.sides.includes(candidate)),
+                }))
+              }} />
+            {bandingSideLabel(selected.thicknessAxis, side)}
+          </label>
+        ))}
+        <div className="banding-thickness">
+          <NumberField label="Товщина кромки, мм" min={Number.MIN_VALUE} value={selected.edgeBanding.thickness}
+            onCommit={(thickness) => updateBanding((current) => (
+              current.thickness === thickness ? current : { ...current, thickness }
+            ))} />
+        </div>
+        <label className="banding-checkbox banding-include">
+          <input type="checkbox" checked={selected.edgeBanding.includedInFinishedSize}
+            onChange={(event) => {
+              const includedInFinishedSize = event.currentTarget.checked
+              updateBanding((current) => ({ ...current, includedInFinishedSize }))
+            }} />
+          Розміри деталі вже враховують кромку
+        </label>
       </fieldset>
-      <fieldset><legend>Матеріал</legend><div className="material-row"><span style={{ background: selected.material.color }} /><label>Матеріал<select aria-label="Матеріал" value={selected.material.id} onChange={(event) => setMaterial(event.target.value)}>{materials.map((material) => <option key={material.id} value={material.id}>{material.name}</option>)}</select></label></div></fieldset>
+      <fieldset><legend>Матеріал</legend>
+        <div className="material-row">
+          <span style={{ background: currentMaterial.color }} />
+          <label>Матеріал
+            <select aria-label="Матеріал" value={currentMaterial.id} onChange={(event) => setMaterial(event.target.value)}>
+              {!hasLibraryMaterial && <option value={currentMaterial.id}>{currentMaterial.name}</option>}
+              {materials.map((material) => <option key={material.id} value={material.id}>{material.name}</option>)}
+            </select>
+          </label>
+        </div>
+      </fieldset>
       <button className="button danger wide" onClick={remove}>Видалити деталь</button>
     </aside>
   )

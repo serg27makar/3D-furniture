@@ -1,0 +1,28 @@
+import type { FurnitureUnit, PartV2 } from '../types'
+import { cabinetName, generateCabinetParts, resizeCabinet, validateCabinetParams } from './cabinet'
+
+export interface TemplateDefinition {
+  readonly id: string
+  readonly name: string
+  readonly version: number
+  readonly defaultParams: Readonly<Record<string, number>>
+  readonly validate: (params: Readonly<Record<string, number>>) => void
+  readonly generate: (params: Readonly<Record<string, number>>) => Omit<PartV2, 'id'>[]
+  readonly resize: (unit: FurnitureUnit, params: Record<string, number>) => Pick<FurnitureUnit, 'parts' | 'params'>
+}
+
+export const builtInTemplates: readonly TemplateDefinition[] = Object.freeze([
+  Object.freeze({
+    id: 'cabinet',
+    name: cabinetName,
+    version: 1,
+    defaultParams: Object.freeze({ width: 800, height: 900, depth: 420, panelThickness: 18, shelfCount: 1 }),
+    validate: validateCabinetParams,
+    generate: generateCabinetParts,
+    resize: resizeCabinet,
+  }),
+])
+
+export function getTemplate(id: string, version?: number): TemplateDefinition | undefined {
+  return builtInTemplates.find((template) => template.id === id && (version === undefined || template.version === version))
+}
