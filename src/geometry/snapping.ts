@@ -246,10 +246,17 @@ export function snapTransform(
     const delta = gridMove(transform)
     const grid: MoveTransform = { type: 'move', axes: transform.axes, delta }
     if (selection) {
+      let stationary: SnapResult<MoveTransform> | undefined
       for (const snap of candidates) {
+        if (stationary?.snap?.axis === snap.axis) continue
         const position = resolveMovePosition(project, selection, delta, snap)
-        if (position) return { transform: { ...grid, delta: { ...delta, [snap.axis]: snap.delta }, position }, snap }
+        if (!position) continue
+        const result = { transform: { ...grid, delta: { ...delta, [snap.axis]: snap.delta }, position }, snap }
+        // A joint already at the drag start and on the grid can yield to a capture on another axis.
+        if (transform.axes.length === 1 || snap.delta !== 0 || delta[snap.axis] !== 0) return result
+        stationary ??= result
       }
+      if (stationary) return stationary
     }
     return { transform: grid }
   }

@@ -1,7 +1,7 @@
 import { getFinishedPartBounds } from '../domain/edgeBanding'
 import { movePart, moveUnit } from '../domain/transforms'
 import type { Axis, FurnitureProjectV2, Position, Selection } from '../domain/types'
-import { axes, getPlacementGeometry, hasBroadPhaseOverlap, signedOverlap, type Aabb } from './aabb'
+import { axes, coordinateRoundoff, getPlacementGeometry, hasBroadPhaseOverlap, signedOverlap, type Aabb } from './aabb'
 import { analyzePlacement, type PlacementRelation } from './relations'
 
 const origin: Position = { x: 0, y: 0, z: 0 }
@@ -21,10 +21,6 @@ function checkPlacement(project: FurnitureProjectV2, selection: Selection): Plac
   }
 }
 
-function pairKey({ moving, target }: PlacementRelation): string {
-  return JSON.stringify([moving.selection.unitId, moving.selection.partId, target.selection.unitId, target.selection.partId])
-}
-
 interface Candidate {
   axis: Axis
   coordinate: number
@@ -35,36 +31,79 @@ interface Candidate {
 
 const compareId = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
 
-function findCandidates(
+interface AxisSearch {
+  candidates: Candidate[]
+  blocked: { min: number; max: number }[]
+}
+
+function collectSearch(
   { moving, targets }: ReturnType<typeof getPlacementGeometry>,
   partOffsets: ReadonlyMap<string, Aabb>, start: Position, fixedPosition: Position,
-): Candidate[] {
-  if (!moving) return []
-  const candidates: Candidate[] = []
+) {
+  const search: Record<Axis, AxisSearch> = {
+    x: { candidates: [], blocked: [] },
+    y: { candidates: [], blocked: [] },
+    z: { candidates: [], blocked: [] },
+  }
+  let hasInterference = false
+  if (!moving) return { search, hasInterference }
   for (const group of targets) {
     if (!hasBroadPhaseOverlap(moving.bounds, group.bounds, maxDistance)) continue
     for (const source of moving.parts) for (const target of group.parts) {
       const sourceId = source.selection.partId
       const targetId = target.selection.partId
       const offset = partOffsets.get(sourceId)!
+      const a = source.bounds
+      const b = target.bounds
+      const overlap = { x: signedOverlap(a, b, 'x'), y: signedOverlap(a, b, 'y'), z: signedOverlap(a, b, 'z') }
+      hasInterference ||= overlap.x > 0 && overlap.y > 0 && overlap.z > 0
       for (const axis of axes) {
-        if (!axes.every((other) => other === axis || signedOverlap(source.bounds, target.bounds, other) > 0)) continue
+        if (!axes.every((other) => other === axis || overlap[other] > 0)) continue
         // Each opposing face bounds the interval where this pair interferes along the active axis.
         // Compute both endpoints directly in the domain command's coordinate space.
-        const min = (target.bounds.min[axis] - fixedPosition[axis]) - offset.max[axis]
-        const max = (target.bounds.max[axis] - fixedPosition[axis]) - offset.min[axis]
+        const min = (b.min[axis] - fixedPosition[axis]) - offset.max[axis]
+        const max = (b.max[axis] - fixedPosition[axis]) - offset.min[axis]
+        if (min - start[axis] > maxDistance || max - start[axis] < -maxDistance) continue
+        const { candidates, blocked } = search[axis]
         for (const coordinate of [min, max]) {
           const movement = coordinate - start[axis]
           if (movement !== 0 && Math.abs(movement) <= maxDistance) {
             candidates.push({ axis, coordinate, movement, targetId, sourceId })
           }
         }
+
+        // Reserve a roundoff margin for computing the endpoints and rebuilding bounds after a move.
+        // Exact validation decides candidates near the interval edges or with very narrow bounds.
+        const margin = 8 * coordinateRoundoff(a, b, axis, a.min[axis], a.max[axis], b.min[axis], b.max[axis],
+          offset.min[axis], offset.max[axis], fixedPosition[axis], start[axis], maxDistance)
+        if (a.max[axis] - a.min[axis] > margin && b.max[axis] - b.min[axis] > margin && min + margin < max - margin) {
+          blocked.push({ min: min + margin, max: max - margin })
+        }
       }
     }
   }
-  return candidates.sort((a, b) => Math.abs(a.movement) - Math.abs(b.movement)
+  return { search, hasInterference }
+}
+
+function viableCandidates({ candidates, blocked }: AxisSearch): Candidate[] {
+  candidates.sort((a, b) => a.coordinate - b.coordinate)
+  blocked.sort((a, b) => a.min - b.min)
+  // Sweep all intervals once. A direction covered through the search limit contributes no candidates.
+  let index = 0
+  let farthest = -Infinity
+  return candidates.filter(({ coordinate }) => {
+    while (index < blocked.length && blocked[index].min < coordinate) {
+      farthest = Math.max(farthest, blocked[index].max)
+      index++
+    }
+    return coordinate >= farthest
+  })
+}
+
+function byPreference(a: Candidate, b: Candidate): number {
+  return Math.abs(a.movement) - Math.abs(b.movement)
     || axes.indexOf(a.axis) - axes.indexOf(b.axis) || Math.sign(a.movement) - Math.sign(b.movement)
-    || compareId(a.targetId, b.targetId) || compareId(a.sourceId, b.sourceId))
+    || compareId(a.targetId, b.targetId) || compareId(a.sourceId, b.sourceId)
 }
 
 export function findSafeCorrection(selection: Selection, project: FurnitureProjectV2): CorrectionResult {
@@ -74,15 +113,20 @@ export function findSafeCorrection(selection: Selection, project: FurnitureProje
   const start = selection.type === 'unit' ? owner?.position : part?.localPosition
   if (!start) return { kind: 'unavailable', reason: 'no-interference' }
 
-  const before = checkPlacement(project, selection)
-  if (!before) return { kind: 'unavailable', reason: 'invalid-geometry' }
-  if (!before.some(({ relation }) => relation.kind === 'interference')) return { kind: 'unavailable', reason: 'no-interference' }
+  let geometry: ReturnType<typeof getPlacementGeometry>
+  try {
+    geometry = getPlacementGeometry(project, selection)
+  } catch (error) {
+    if (error instanceof RangeError) return { kind: 'unavailable', reason: 'invalid-geometry' }
+    throw error
+  }
 
   const fixedPosition = part ? owner?.position ?? origin : origin
   const partOffsets = new Map((part ? [{ ...part, localPosition: origin }] : owner?.parts ?? [])
     .map((source) => [source.id, getFinishedPartBounds(source)]))
-  const candidates = findCandidates(getPlacementGeometry(project, selection), partOffsets, start, fixedPosition)
-  const contacts = before.flatMap((pair) => pair.relation.kind === 'contact' ? [{ key: pairKey(pair), contact: pair.relation.contact }] : [])
+  const { search, hasInterference } = collectSearch(geometry, partOffsets, start, fixedPosition)
+  if (!hasInterference) return { kind: 'unavailable', reason: 'no-interference' }
+  const candidates = axes.flatMap((axis) => viableCandidates(search[axis])).sort(byPreference)
   const tested = { x: new Set<number>(), y: new Set<number>(), z: new Set<number>() }
   for (const { axis, coordinate, movement } of candidates) {
     if (tested[axis].has(coordinate)) continue
@@ -93,14 +137,8 @@ export function findSafeCorrection(selection: Selection, project: FurnitureProje
 
     const after = checkPlacement(moved, selection)
     if (!after || after.some(({ relation }) => relation.kind === 'interference')) continue
-    const afterContacts = new Map(after.flatMap((pair) => pair.relation.kind === 'contact' ? [[pairKey(pair), pair.relation.contact] as const] : []))
-    const preservesContacts = contacts.every(({ key, contact }) => {
-      const next = afterContacts.get(key)
-      return next && (contact.kind !== 'face' || (next.kind === 'face' && contact.axis === next.axis && contact.movingSide === next.movingSide))
-    })
-    if (!preservesContacts) continue
-
-    const reachesFace = [...afterContacts.values()].some((contact) => contact.kind === 'face' && contact.axis === axis)
+    const reachesFace = after.some(({ relation }) => relation.kind === 'contact'
+      && relation.contact.kind === 'face' && relation.contact.axis === axis)
     if (reachesFace) return { kind: 'safe', position, delta: { ...origin, [axis]: movement }, project: moved }
   }
 

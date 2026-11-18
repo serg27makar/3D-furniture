@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { PerspectiveCamera, Vector3 } from 'three'
 import { addUnit } from '../src/domain/units'
-import { at, board, project, supportedBoardProject } from '../src/test/placementFixtures'
+import { at, board, project, supportedBoardProject, unit } from '../src/test/placementFixtures'
 
 async function openProject(page: Page, scene: ReturnType<typeof project>) {
   await page.goto('/')
@@ -239,6 +239,77 @@ test('shows the foreign gap while an XY drag preserves its sibling support conta
   await expect(page.getByText('Впритул', { exact: true })).toBeHidden()
   await expect.poll(() => viewport.painted([244, 211, 94], 0.02, 0.459, 0.1155, 4)).toBeGreaterThan(0)
   await page.mouse.up()
+})
+
+test('captures the stop during an XY drag that keeps the sibling support height', async ({ page }) => {
+  const moving = board('Sliding board', at(0, 459, 9), 200, 100, 200)
+  const support = board('Sibling support', at(0, 359, 9), 1000, 100, 300)
+  const stop = board('Foreign stop', at(173, 484, 9), 100, 50, 100)
+  const viewport = await openProject(page, project([stop], [unit('Cabinet', at(0, 0, 0), [moving, support])]))
+  await selectBoard(page, moving.name)
+  const x = page.getByLabel('X, мм', { exact: true })
+  const contact = page.getByText('Впритул', { exact: true })
+  await viewport.move(0.08, 0.539, 0.009)
+  await page.mouse.down()
+  await viewport.move(0.098, 0.539, 0.009)
+  await expect(x).toHaveValue('23')
+  await expect(page.getByLabel('Y, мм', { exact: true })).toHaveValue('459')
+  await expect(contact).toBeVisible()
+  await expect.poll(() => viewport.painted([103, 230, 165], 0.123, 0.484, 0.009, 18)).toBeGreaterThan(0)
+  await page.mouse.up()
+  await expect(x).toHaveValue('23')
+  await expect(contact).toBeHidden()
+})
+
+test('reports interference after an X drag returns to the original position', async ({ page }) => {
+  const moving = board('Moving panel', at(218, 450, 0), 200, 80, 200)
+  const target = board('Target panel', at(303, 450, 0), 100, 100, 200)
+  const viewport = await openProject(page, project([moving, target]))
+  await selectBoard(page, moving.name)
+  await page.getByRole('button', { name: 'Прив’язка граней' }).click()
+  const x = page.getByLabel('X, мм', { exact: true })
+  const action = page.getByRole('button', { name: 'Виправити автоматично' })
+  const undo = page.getByRole('button', { name: 'Скасувати', exact: true })
+
+  await viewport.move(0.478, 0.45, 0)
+  await page.mouse.down()
+  await page.mouse.up()
+  await expect(action).toBeHidden()
+  await expect(undo).toBeDisabled()
+
+  const returnToStart = async () => {
+    await viewport.move(0.478, 0.45, 0)
+    await page.mouse.down()
+    await viewport.move(0.378, 0.45, 0)
+    await expect(x).toHaveValue('118')
+    await viewport.move(0.448, 0.45, 0)
+    await expect(x).toHaveValue('188')
+    await expect(page.getByText('Перетин 35 мм', { exact: true })).toBeVisible()
+    await viewport.move(0.478, 0.45, 0)
+    await expect(x).toHaveValue('218')
+  }
+
+  await returnToStart()
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(action).toBeHidden()
+  await expect(undo).toBeDisabled()
+
+  await returnToStart()
+  await expect(page.getByText('Перетин 65 мм', { exact: true })).toBeVisible()
+  await page.mouse.up()
+  const warning = page.getByRole('status').filter({ hasText: 'Перетин 65 мм' })
+  await expect(warning).toBeVisible()
+  await expect(action).toBeVisible()
+  await expect(undo).toBeDisabled()
+  await expect.poll(() => viewport.painted([255, 94, 116], 0.31, 0.49, 0.085, 9)).toBeGreaterThan(0)
+
+  await returnToStart()
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(warning).toBeVisible()
+  await expect(action).toBeVisible()
+  await expect(undo).toBeDisabled()
 })
 
 test('retains an off-grid face resize and its contact when the pointer overshoots', async ({ page }) => {

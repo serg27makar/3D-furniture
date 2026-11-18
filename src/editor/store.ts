@@ -23,7 +23,12 @@ interface EditorState extends DocumentSnapshot {
   history: History
   faceSnap: boolean
   setFaceSnap: (enabled: boolean) => void
-  preview: (DocumentSnapshot & { token: PreviewToken; pointerTransform?: PointerTransform; snap?: FaceCandidate }) | null
+  preview: (DocumentSnapshot & {
+    token: PreviewToken
+    pointerTransform?: PointerTransform
+    hasChangedGeometry: boolean
+    snap?: FaceCandidate
+  }) | null
   beginPreview: (pointerTransform?: PointerTransform) => PreviewToken
   commitPreview: (token: PreviewToken) => void
   cancelPreview: (token: PreviewToken) => void
@@ -134,7 +139,12 @@ export const useEditorStore = create<EditorState>((set, get) => {
         if (token !== undefined) {
           accepted = true
           const preview = state.preview
-          return { project, error: null, preview: preview?.pointerTransform ? { ...preview, snap } : preview }
+          return {
+            project, error: null,
+            preview: preview?.pointerTransform
+              ? { ...preview, snap, hasChangedGeometry: preview.hasChangedGeometry || project !== before.project }
+              : preview,
+          }
         }
 
         const selection = update.selection === undefined ? before.selection : update.selection
@@ -202,7 +212,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       set((state) => {
         const before = snapshot(state.preview ?? state)
         return {
-          ...before, preview: { ...before, token, pointerTransform },
+          ...before, preview: { ...before, token, pointerTransform, hasChangedGeometry: false },
           documentRevision: revisionAfterEdit(state),
         }
       })
@@ -213,8 +223,9 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const before = snapshot(state.preview)
       const { project, selection } = state
       const changed = project !== before.project
-      const collisionSelections = changed
-        ? unresolvedCollisions(project, before.collisionSelections, state.preview.pointerTransform ? selection : null)
+      const { hasChangedGeometry } = state.preview
+      const collisionSelections = changed || hasChangedGeometry
+        ? unresolvedCollisions(project, before.collisionSelections, hasChangedGeometry ? selection : null)
         : before.collisionSelections
       const history = recordChange(state.history, before, { project, selection, collisionSelections })
       return {

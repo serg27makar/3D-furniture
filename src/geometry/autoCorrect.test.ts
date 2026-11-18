@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import * as transforms from '../domain/transforms'
 import type { Axis, Position } from '../domain/types'
 import { addUnit } from '../domain/units'
 import { at, board, box, pickPart, pickUnit, project, unit } from '../test/placementFixtures'
@@ -29,15 +30,14 @@ function oracleRelation(source: Box, target: Box, active: Axis = 'x', shift = 0)
 
 // Integer fixtures put every face endpoint on the grid, so brute force can check the global minimum independently.
 function oracleTranslation(sources: Box[], targets: Box[]) {
-  const pairs = sources.flatMap((source) => targets.map((target) => ({ source, target, before: oracleRelation(source, target) })))
+  const pairs = sources.flatMap((source) => targets.map((target) => ({ source, target })))
   for (let distance = 1; distance <= 500; distance++) {
     for (const axis of directions) for (const delta of [-distance, distance]) {
       let face = false
       let safe = true
-      for (const { source, target, before } of pairs) {
+      for (const { source, target } of pairs) {
         const after = oracleRelation(source, target, axis, delta)
-        if (after === 'overlap' || (before === 'touch' && after === 'gap')
-          || (before.includes('-') && before !== after)) {
+        if (after === 'overlap') {
           safe = false
           break
         }
@@ -125,7 +125,7 @@ describe('findSafeCorrection', () => {
     },
   )
 
-  it('matches an integer-grid oracle for blocked exits and seeded scenes with simultaneous overlaps', () => {
+  it('matches an integer-grid oracle for blocked exits, simultaneous overlaps and incidental contacts', () => {
     const moving = centeredBox(0, 0, 0, 100, 120, 140)
     const ownerPosition = at(173, -47, 89)
     const cases: { sources: Box[]; targets: Box[] }[] = []
@@ -147,6 +147,7 @@ describe('findSafeCorrection', () => {
           centeredBox(30, 0, 0, 60 + 2 * random(100), 60 + 2 * random(200), 60 + 2 * random(200)),
           centeredBox(-30, 0, 0, 60 + 2 * random(100), 60 + 2 * random(200), 60 + 2 * random(200)),
           centeredBox(random(370) - 185, random(370) - 185, random(370) - 185, 120, 100, 80),
+          centeredBox([0, -110, 110][index % 3], -110, index % 4 === 0 ? 110 : 0, 120, 100, 80),
         ],
       })
     }
@@ -187,14 +188,64 @@ describe('findSafeCorrection', () => {
     expect(analyzePlacement(result.project, selection)).toMatchObject([{ relation: { kind: 'contact', contact: { axis: 'x' } } }])
   })
 
-  it('slides along an existing support when a shorter exit would lose its face contact', () => {
+  it('takes the shortest safe exit when it lifts away from an incidental support', () => {
     const scene = project([
       board('moving', at(0, 100, 0), 300, 100, 300),
       board('support', at(0, 0, 0), 1000, 100, 1000),
-      board('obstacle', at(0, 130, 0), 200, 100, 500),
+      board('obstacle', at(0, 70, 120), 200, 100, 100),
     ])
 
-    expect(findSafeCorrection(pickPart('moving'), scene)).toMatchObject({ kind: 'safe', position: at(-250, 100, 0) })
+    expect(findSafeCorrection(pickPart('moving'), scene)).toMatchObject({ kind: 'safe', position: at(0, 170, 0) })
+  })
+
+  it.each([
+    { contact: 'face', x: 0, z: 0 },
+    { contact: 'edge', x: -100, z: 0 },
+    { contact: 'corner', x: -100, z: -100 },
+  ])('clears interference when the only safe direction breaks incidental $contact contact', ({ x, z }) => {
+    const moving = board('moving', at(0, 0, 0), 100, 100, 100)
+    const target = board('target', at(50, 0, 0), 100, 1200, 1200)
+    const support = board('incidental', at(x, -100, z), 100, 100, 100)
+    const stop = board('stop', at(-501, 0, 0), 900, 1200, 1200)
+    const selection = pickPart(moving.id)
+
+    const result = findSafeCorrection(selection, project([moving, target, support, stop]))
+
+    expect(result).toMatchObject({ kind: 'safe', delta: at(150, 0, 0) })
+    if (result.kind !== 'safe') return
+    expect(analyzePlacement(result.project, selection)).toMatchObject([
+      { target: { selection: pickPart(target.id) }, relation: { kind: 'contact', contact: { kind: 'face', axis: 'x' } } },
+    ])
+  })
+
+  it('retains the exact shared face coordinate between adjacent forbidden intervals', () => {
+    const moving = board('moving', at(0, 0, 0), 100, 100, 100)
+    const left = board('left', at(-212.375, 0, 0), 525, 1200, 1200)
+    const right = board('right', at(250.125, 0, 0), 200, 1200, 1200)
+    const selection = pickPart(moving.id)
+
+    const result = findSafeCorrection(selection, project([moving, left, right]))
+
+    expect(result).toMatchObject({ kind: 'safe', delta: at(100.125, 0, 0) })
+    if (result.kind !== 'safe') return
+    expect(analyzePlacement(result.project, selection).map(({ relation }) => relation.kind)).toEqual(['contact', 'contact'])
+  })
+
+  it('rejects a dense no-solution search before trying any full-project move', () => {
+    const moving = board('moving', at(0, 0, 0), 100, 100, 100)
+    // Two overlapping intervals jointly block the entire 500 mm range on X. Both individually block Y and Z.
+    const left = board('left', at(-400, 0, 0), 800, 1200, 1200)
+    const right = board('right', at(475, 0, 0), 1000, 1200, 1200)
+    const decoys = Array.from({ length: 250 }, (_, index) =>
+      board(`decoy-${index}`, at(index + 1, (index + 1) / 3, (index + 1) / 5), 100, 100, 100))
+    const movePart = vi.spyOn(transforms, 'movePart')
+    try {
+      expect(findSafeCorrection(pickPart(moving.id), project([moving, left, right, ...decoys])))
+        .toEqual({ kind: 'unavailable', reason: 'no-safe-position' })
+      expect(movePart).toHaveBeenCalledTimes(0)
+    } finally {
+      movePart.mockRestore()
+    }
   })
 
   it.each([

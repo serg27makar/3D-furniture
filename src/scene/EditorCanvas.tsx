@@ -36,7 +36,7 @@ export function EditorCanvas() {
   const baseline = preview?.project
   const templateJoints = useMemo(() => baseline && selection?.type === 'part' && selection.unitId !== undefined
     ? analyzePlacement(baseline, selection, { maxGap: FACE_SNAP_TOLERANCE }) : undefined, [baseline, selection])
-  const feedback = useMemo(() => preview && (preview.project !== project || preview.snap)
+  const feedback = useMemo(() => preview && (preview.hasChangedGeometry || preview.snap)
     ? getFeedbackModel(analyzePlacement(project, selection, { maxGap: FACE_SNAP_TOLERANCE }), preview.snap, templateJoints)
     : undefined, [preview, project, selection, templateJoints])
   const collision = preview ? (feedback?.kind === 'interference' ? feedback : undefined) : committedCollision

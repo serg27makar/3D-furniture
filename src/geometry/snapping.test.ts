@@ -104,6 +104,28 @@ describe('face snapping', () => {
     expect(snapTransform(scene, selection, input)).toEqual({ transform: { ...input, delta: at(10, 10, 0) } })
   })
 
+  it.each([23, 20])('captures the X stop at %i mm instead of retaining a stationary Y joint', (stopX) => {
+    const panel = board('panel', at(0, 459, 9), 200, 100, 200)
+    const support = board('support', at(0, 359, 9), 1000, 100, 300)
+    const stop = board('stop', at(150 + stopX, 484, 9), 100, 50, 100)
+    const scene = project([stop], [unit('owner', at(0, 0, 0), [panel, support])])
+    const selected = pickPart('panel', 'owner')
+    const input = { ...move(18), axes: ['x', 'y'] as const }
+
+    for (const gesture of [input, move(18)]) {
+      const result = snapTransform(scene, selected, gesture)
+      expect(result.transform?.position).toEqual(at(stopX, 459, 9))
+      expect(result.snap).toMatchObject({ kind: 'contact', axis: 'x', target: { selection: pickPart('stop') } })
+      const moved = movePart(scene, selected, result.transform!.position!)
+      expect(analyzePlacement(moved, selected)).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          target: expect.objectContaining({ selection: pickPart('stop') }),
+          relation: expect.objectContaining({ kind: 'contact', contact: expect.objectContaining({ axis: 'x' }) }),
+        }),
+      ]))
+    }
+  })
+
   it('returns a usable transform that gives the same finished contact after the domain command', () => {
     const panel = { ...moving, edgeBanding: { ...moving.edgeBanding, sides: ['maxU' as const], thickness: 2.4 } }
     const scene = project([obstacle('other', 83.4)], [unit('u', at(50, 0, 0), [panel])])

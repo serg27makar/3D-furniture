@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { getFinishedPartBounds } from '../domain/edgeBanding'
-import { at, board, pickUnit, project, unit } from '../test/placementFixtures'
+import { at, board, pickPart, pickUnit, project, unit } from '../test/placementFixtures'
 import { useEditorStore } from './store'
 
 const state = useEditorStore.getState
@@ -63,6 +63,30 @@ describe('editor history', () => {
     state().redo()
     expect(state().project).toBe(after)
     expect(state().selection).toEqual({ type: 'unit', unitId: cabinet.id })
+  })
+
+  it('registers an overlap on a return-to-start release without writing history', () => {
+    const moving = board('moving', at(218, 450, 0), 200, 60, 200)
+    const target = board('target', at(303, 450, 0), 100, 100, 200)
+    const selection = pickPart(moving.id)
+    state().replaceProject(project([moving, target]))
+    state().selectPart(moving.id)
+    const { project: before, history } = state()
+
+    const click = state().beginPreview('move')
+    expect(state().movePart(selection, moving.localPosition, click)).toBe(true)
+    state().commitPreview(click)
+    expect(state().collisionSelections).toEqual([])
+
+    const drag = state().beginPreview('move')
+    expect(state().movePart(selection, at(118, 450, 0), drag)).toBe(true)
+    expect(state().project).not.toBe(before)
+    expect(state().movePart(selection, moving.localPosition, drag)).toBe(true)
+    expect(state().project).toBe(before)
+    state().commitPreview(drag)
+
+    expect(state().collisionSelections).toEqual([selection])
+    expect(state().history).toBe(history)
   })
 
   it('can cancel a part move without adding an undo entry', () => {
