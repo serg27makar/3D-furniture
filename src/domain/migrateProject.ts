@@ -1,4 +1,4 @@
-import { getRawCutDimensions } from './edgeBanding'
+import { edgeBandingSides, validateEdgeBandingDimensions } from './edgeBanding'
 import { createCabinetTemplate } from './templates/cabinet'
 import type { Axis, EdgeBandingSide, FurnitureProject, FurnitureProjectV2, FurnitureUnit, Part, PartV2, Position } from './types'
 import { isFinitePosition, validateDimensions } from './validation'
@@ -21,7 +21,7 @@ function isArrayOf<T>(value: unknown, isItem: (item: unknown) => item is T): val
 }
 
 function isEdgeBandingSide(value: unknown): value is EdgeBandingSide {
-  return value === 'minU' || value === 'maxU' || value === 'minV' || value === 'maxV'
+  return edgeBandingSides.some((side) => side === value)
 }
 
 function isNonBlank(value: unknown): value is string {
@@ -58,8 +58,8 @@ export function isPartV2(value: unknown): value is PartV2 {
   return isNonBlank(role) && isFinitePosition(localPosition) && axes.includes(thicknessAxis)
     && isRecord(edgeBanding) && isArrayOf(edgeBanding.sides, isEdgeBandingSide)
     && new Set(edgeBanding.sides).size === edgeBanding.sides.length
-    && isPositiveNumber(edgeBanding.thickness) && typeof edgeBanding.includedInFinishedSize === 'boolean'
-    && validateDimensions(getRawCutDimensions(part)).ok
+    && typeof edgeBanding.thickness === 'number' && typeof edgeBanding.includedInFinishedSize === 'boolean'
+    && validateEdgeBandingDimensions(part).ok
 }
 
 function isFurnitureUnit(value: unknown): value is FurnitureUnit {

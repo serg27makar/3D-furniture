@@ -32,3 +32,11 @@ html,body,#root{height:100%}.app-shell{height:100dvh;min-height:0;grid-template-
 .resize-handle[aria-disabled="true"]{border-color:#84909d;background:#252b33;box-shadow:none;cursor:not-allowed}
 .resize-handle[aria-disabled="true"]::after{content:"";display:block;width:8px;margin:auto;border-top:1px solid #aeb6c0;transform:rotate(-45deg)}
 .unit-actions{display:flex;flex-wrap:wrap;gap:8px}
+.banding-fields .banding-checkbox{display:flex;align-items:center;gap:7px;cursor:pointer}
+.banding-fields .banding-checkbox input{width:auto;margin:0;accent-color:#efa64b;flex:none}
+.banding-thickness,.banding-include{grid-column:1/-1}
+.parts-dialog{width:min(1040px,94vw)}
+.parts-table th,.parts-table td{padding:11px 12px}
+.parts-table td{font-size:14px}
+.part-size-cell{white-space:nowrap;font-variant-numeric:tabular-nums}
+.parts-totals{display:flex;flex-wrap:wrap;gap:6px 22px}

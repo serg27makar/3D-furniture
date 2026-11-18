@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { validateEdgeBandingDimensions } from '../domain/edgeBanding'
 import { isPartV2, migrateProject } from '../domain/migrateProject'
 import { findCabinetShelfCenter, type CabinetParams } from '../domain/templates/cabinet'
 import { movePart, moveUnit, resizePartFace, resizeUnit, resizeUnitFace, type PartFace, type PartSelection } from '../domain/transforms'
@@ -355,6 +356,10 @@ export const useEditorStore = create<EditorState>((set, get) => {
       if (!current || selection?.type !== 'part') return {}
       const updated = structuredClone({ ...current, ...patch, id: current.id, role: current.role })
       if (!isPartV2(updated)) {
+        if (patch.edgeBanding && Array.isArray(patch.edgeBanding.sides)) {
+          const banding = validateEdgeBandingDimensions(updated)
+          if (!banding.ok) throw new Error(banding.message)
+        }
         throw new Error('Некоректні параметри деталі')
       }
       const parts = getParts(project, selection.unitId).map((part) => part.id === current.id ? updated : part)

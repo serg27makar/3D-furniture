@@ -1,36 +1,95 @@
-import type { Axis, Dimensions, PartV2, Position } from './types'
+import type { Axis, Dimensions, EdgeBanding, EdgeBandingSide, PartV2, Position, ValidationResult } from './types'
+import { validateDimensions } from './validation'
 
-const faceDimensions: Record<Axis, readonly [keyof Dimensions, keyof Dimensions]> = {
-  x: ['height', 'depth'],
-  y: ['width', 'depth'],
-  z: ['width', 'height'],
+export const edgeBandingSides = ['minU', 'maxU', 'minV', 'maxV'] as const satisfies readonly EdgeBandingSide[]
+
+const faceAxes: Record<Axis, readonly [Axis, Axis]> = {
+  x: ['y', 'z'],
+  y: ['x', 'z'],
+  z: ['x', 'y'],
+}
+const dimensionByAxis = { x: 'width', y: 'height', z: 'depth' } as const
+
+type BandingPart = Pick<PartV2, 'dimensions' | 'edgeBanding' | 'thicknessAxis'>
+type PositionedBandingPart = BandingPart & Pick<PartV2, 'localPosition'>
+
+export function getBandingFace(thicknessAxis: Axis, side: EdgeBandingSide) {
+  const [u, v] = faceAxes[thicknessAxis]
+  return {
+    axis: side === 'minU' || side === 'maxU' ? u : v,
+    direction: side === 'minU' || side === 'minV' ? 'min' as const : 'max' as const,
+  }
 }
 
-export function getRawCutDimensions(part: Pick<PartV2, 'dimensions' | 'edgeBanding' | 'thicknessAxis'>): Dimensions {
+function bandCounts({ sides }: EdgeBanding) {
+  return {
+    u: Number(sides.includes('minU')) + Number(sides.includes('maxU')),
+    v: Number(sides.includes('minV')) + Number(sides.includes('maxV')),
+  }
+}
+
+function sizeWithAllowance(part: BandingPart, sign: 1 | -1): Dimensions {
   const { dimensions, edgeBanding, thicknessAxis } = part
-  const { sides, thickness, includedInFinishedSize } = edgeBanding
-  if (!includedInFinishedSize) return { ...dimensions }
-
-  const [u, v] = faceDimensions[thicknessAxis]
-  const uCount = Number(sides.includes('minU')) + Number(sides.includes('maxU'))
-  const vCount = Number(sides.includes('minV')) + Number(sides.includes('maxV'))
-  return { ...dimensions, [u]: dimensions[u] - uCount * thickness, [v]: dimensions[v] - vCount * thickness }
+  const [u, v] = faceAxes[thicknessAxis].map((axis) => dimensionByAxis[axis])
+  const count = bandCounts(edgeBanding)
+  return {
+    ...dimensions,
+    [u]: dimensions[u] + sign * count.u * edgeBanding.thickness,
+    [v]: dimensions[v] + sign * count.v * edgeBanding.thickness,
+  }
 }
 
-const partAxes = { width: 'x', height: 'y', depth: 'z' } as const
+export function calculateRawCutSize(part: BandingPart): Dimensions {
+  return part.edgeBanding.includedInFinishedSize ? sizeWithAllowance(part, -1) : { ...part.dimensions }
+}
 
-export function getFinishedPartBounds(part: PartV2): { min: Position; max: Position } {
+export function calculateFinishedSize(part: BandingPart): Dimensions {
+  return part.edgeBanding.includedInFinishedSize ? { ...part.dimensions } : sizeWithAllowance(part, 1)
+}
+
+export function calculateBandLength(part: BandingPart): number {
+  const [u, v] = faceAxes[part.thicknessAxis].map((axis) => dimensionByAxis[axis])
+  const count = bandCounts(part.edgeBanding)
+  // Fit strips at the U faces to the raw board. Strips at the V faces then cover the corner joints.
+  return count.u * calculateRawCutSize(part)[v] + count.v * calculateFinishedSize(part)[u]
+}
+
+export function validateEdgeBandingDimensions(part: BandingPart): ValidationResult {
+  const { thickness } = part.edgeBanding
+  if (!Number.isFinite(thickness) || thickness <= 0) {
+    return { ok: false, message: 'Товщина кромки має бути додатним скінченним числом' }
+  }
+  if (!validateDimensions(calculateRawCutSize(part)).ok) {
+    return { ok: false, message: 'Зменште товщину кромки, щоб розміри заготовки залишалися додатними' }
+  }
+  if (!validateDimensions(calculateFinishedSize(part)).ok || !Number.isFinite(calculateBandLength(part))) {
+    return { ok: false, message: 'Розміри деталі з кромкою або довжина кромки поза допустимим діапазоном' }
+  }
+  return { ok: true }
+}
+
+function getPartBounds(part: PositionedBandingPart, allowance: -1 | 0 | 1): { min: Position; max: Position } {
   const { localPosition: { x, y, z }, dimensions: { width, height, depth }, edgeBanding, thicknessAxis } = part
   const min = { x: x - width / 2, y: y - height / 2, z: z - depth / 2 }
   const max = { x: x + width / 2, y: y + height / 2, z: z + depth / 2 }
-  if (!edgeBanding.includedInFinishedSize) {
-    const [u, v] = faceDimensions[thicknessAxis].map((dimension) => partAxes[dimension])
-    if (edgeBanding.sides.includes('minU')) min[u] -= edgeBanding.thickness
-    if (edgeBanding.sides.includes('maxU')) max[u] += edgeBanding.thickness
-    if (edgeBanding.sides.includes('minV')) min[v] -= edgeBanding.thickness
-    if (edgeBanding.sides.includes('maxV')) max[v] += edgeBanding.thickness
+  if (allowance !== 0) {
+    const thickness = allowance * edgeBanding.thickness
+    for (const side of edgeBandingSides) {
+      if (!edgeBanding.sides.includes(side)) continue
+      const { axis, direction } = getBandingFace(thicknessAxis, side)
+      if (direction === 'min') min[axis] -= thickness
+      else max[axis] += thickness
+    }
   }
   return { min, max }
+}
+
+export function getRawPartBounds(part: PositionedBandingPart) {
+  return getPartBounds(part, part.edgeBanding.includedInFinishedSize ? -1 : 0)
+}
+
+export function getFinishedPartBounds(part: PositionedBandingPart) {
+  return getPartBounds(part, part.edgeBanding.includedInFinishedSize ? 0 : 1)
 }
 
 // Include banding when using the unit's physical envelope for a transform or its cage.

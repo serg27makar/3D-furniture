@@ -1,0 +1,48 @@
+import { expect, test } from '@playwright/test'
+
+test('bands a board with keyboard and numeric properties, then saves and reopens it', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Додати дошку' }).click()
+  const banding = page.getByRole('group', { name: 'Кромка' })
+  const front = banding.getByRole('checkbox', { name: 'Передня', exact: true })
+  const thickness = banding.getByRole('textbox', { name: 'Товщина кромки, мм' })
+  const included = banding.getByRole('checkbox', { name: 'Розміри деталі вже враховують кромку' })
+  await front.focus()
+  await page.keyboard.press('Space')
+  await expect(front).toBeChecked()
+  await thickness.fill('2,5')
+  await thickness.press('Enter')
+  await expect(thickness).toHaveValue('2.5')
+
+  const readSpec = async (finished: string, raw: string) => {
+    await page.getByRole('button', { name: 'Специфікація' }).click()
+    const dialog = page.getByRole('dialog')
+    const row = dialog.getByRole('row', { name: /Дошка/ })
+    const cells = row.getByRole('cell')
+    await expect(cells.nth(1)).toHaveText(finished)
+    await expect(cells.nth(2)).toHaveText(raw)
+    await expect(cells.nth(4)).toHaveText('Передня')
+    await expect(cells.nth(5)).toHaveText('2,5')
+    await expect(dialog.getByText('Усього кромки — 800 мм')).toBeVisible()
+    await dialog.getByRole('button', { name: 'Готово' }).click()
+  }
+
+  await readSpec('800 × 40 × 302,5', '800 × 40 × 300')
+  await included.check()
+  await readSpec('800 × 40 × 300', '800 × 40 × 297,5')
+  await page.getByRole('button', { name: 'Скасувати', exact: true }).click()
+  await expect(included).not.toBeChecked()
+  await page.getByRole('button', { name: 'Повторити', exact: true }).click()
+  await expect(included).toBeChecked()
+
+  const saved = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Зберегти' }).click()
+  const path = await (await saved).path()
+  await page.reload()
+  await page.locator('input[type=file]').setInputFiles(path)
+  await page.getByRole('button', { name: 'Дошка', exact: true }).click()
+  await expect(front).toBeChecked()
+  await expect(included).toBeChecked()
+  await expect(thickness).toHaveValue('2.5')
+  await readSpec('800 × 40 × 300', '800 × 40 × 297,5')
+})

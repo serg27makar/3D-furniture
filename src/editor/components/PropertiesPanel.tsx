@@ -1,6 +1,7 @@
+import { edgeBandingSides } from '../../domain/edgeBanding'
 import { getTemplate } from '../../domain/templates/registry'
-import type { Axis, Dimensions, FurnitureUnit, Position } from '../../domain/types'
-import { partDimensionLabel, partDimensions } from '../dimensionLabels'
+import type { Axis, Dimensions, EdgeBanding, FurnitureUnit, Position } from '../../domain/types'
+import { bandingSideLabel, partDimensionLabel, partDimensions } from '../dimensionLabels'
 import { getSelectedPart, useEditorStore } from '../store'
 import { NumberField } from './NumberField'
 import { materials } from '../factories'
@@ -83,6 +84,12 @@ export function PropertiesPanel() {
     const current = committedPart()
     if (current && current.dimensions[key] !== value) update({ dimensions: { ...current.dimensions, [key]: value } })
   }
+  const updateBanding = (change: (current: EdgeBanding) => EdgeBanding) => {
+    const current = committedPart()?.edgeBanding
+    if (!current) return
+    const edgeBanding = change(current)
+    if (edgeBanding !== current) update({ edgeBanding })
+  }
   const currentMaterial = selected.material
   const hasLibraryMaterial = materials.some((material) => material.id === currentMaterial.id)
   return (
@@ -100,6 +107,35 @@ export function PropertiesPanel() {
         const current = committedPart()
         if (current && current.localPosition[axis] !== value) update({ localPosition: { ...current.localPosition, [axis]: value } })
       }} />
+      <fieldset className="banding-fields"><legend>Кромка</legend>
+        {edgeBandingSides.map((side) => (
+          <label key={side} className="banding-checkbox">
+            <input type="checkbox" checked={selected.edgeBanding.sides.includes(side)}
+              onChange={(event) => {
+                const checked = event.currentTarget.checked
+                updateBanding((current) => ({
+                  ...current,
+                  sides: edgeBandingSides.filter((candidate) => candidate === side ? checked : current.sides.includes(candidate)),
+                }))
+              }} />
+            {bandingSideLabel(selected.thicknessAxis, side)}
+          </label>
+        ))}
+        <div className="banding-thickness">
+          <NumberField label="Товщина кромки, мм" min={Number.MIN_VALUE} value={selected.edgeBanding.thickness}
+            onCommit={(thickness) => updateBanding((current) => (
+              current.thickness === thickness ? current : { ...current, thickness }
+            ))} />
+        </div>
+        <label className="banding-checkbox banding-include">
+          <input type="checkbox" checked={selected.edgeBanding.includedInFinishedSize}
+            onChange={(event) => {
+              const includedInFinishedSize = event.currentTarget.checked
+              updateBanding((current) => ({ ...current, includedInFinishedSize }))
+            }} />
+          Розміри деталі вже враховують кромку
+        </label>
+      </fieldset>
       <fieldset><legend>Матеріал</legend>
         <div className="material-row">
           <span style={{ background: currentMaterial.color }} />

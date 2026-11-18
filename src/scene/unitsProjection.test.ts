@@ -1,10 +1,9 @@
 import { Group, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
-import { createBoard } from '../editor/factories'
+import { at, board } from '../test/placementFixtures'
 import { getUnitBounds, toScenePosition } from './units'
 
-const { position: localPosition, ...board } = createBoard('test-board', 'Дошка')
-const part = { ...board, localPosition: { ...localPosition, x: 250, y: 125, z: -125 } }
+const part = board('test-board', at(250, 125, -125), 800, 40, 300)
 
 describe('unit scene projection', () => {
   it('projects identical local part positions relative to separate unit origins', () => {
@@ -30,5 +29,11 @@ describe('unit scene projection', () => {
 
     expect(bounds).toEqual({ center: [0.125, 0.5, 0.125], size: [0.75, 1, 0.75] })
     expect(getUnitBounds([])).toBeUndefined()
+  })
+
+  it('extends the unit outline to an outward band on an asymmetric part', () => {
+    const panel = board('base', at(0, 20, 0), 800, 40, 300)
+    panel.edgeBanding = { sides: ['minU', 'maxV'], thickness: 20, includedInFinishedSize: false }
+    expect(getUnitBounds([panel])).toEqual({ center: [-0.01, 0.02, 0.01], size: [0.82, 0.04, 0.32] })
   })
 })
