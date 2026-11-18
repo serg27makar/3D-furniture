@@ -9,6 +9,9 @@ import { isFinitePosition, validateDimensions } from '../domain/validation'
 import { findSafeCorrection, type CorrectionResult } from '../geometry/autoCorrect'
 import { analyzePlacement } from '../geometry/relations'
 import type { FaceCandidate } from '../geometry/snapping'
+import { instantiateCustomTemplate } from '../templates/customTemplates'
+import type { CustomTemplate, CustomTemplateRepository } from '../templates/CustomTemplateRepository'
+import { createIndexedDbRepository } from '../templates/indexedDbRepository'
 import { createBoard, defaultMaterial, materials } from './factories'
 import { emptyHistory, recordChange, redo, undo, type DocumentSnapshot, type History } from './history'
 
@@ -38,6 +41,8 @@ interface EditorState extends DocumentSnapshot {
   correctCollision: (warning: NonNullable<Selection>) => CollisionCorrectionResult
   loadCabinet: (params?: CabinetParams) => void
   addUnit: (templateId: string, params?: Record<string, number>) => void
+  addCustomTemplate: (template: CustomTemplate) => void
+  saveUnitAsTemplate: (source: string | FurnitureUnit, name: string, repository?: CustomTemplateRepository) => Promise<CustomTemplate>
   removeUnit: (unitId: string) => void
   duplicateUnit: (unitId: string) => void
   moveUnit: (unitId: string, position: Position, token?: PreviewToken, snap?: FaceCandidate) => boolean
@@ -131,6 +136,7 @@ function validateEditedBounds(previous: FurnitureProjectV2, project: FurniturePr
 }
 
 export const useEditorStore = create<EditorState>((set, get) => {
+  const templateRepository = createIndexedDbRepository()
   const perform = (
     command: (state: EditorState) => Partial<DocumentSnapshot>,
     errorMessage: string,
@@ -276,6 +282,16 @@ export const useEditorStore = create<EditorState>((set, get) => {
       },
     ),
     addUnit: (templateId, params) => appendUnit((project) => addUnit(project, templateId, params)),
+    addCustomTemplate: (template) => appendUnit((project) => instantiateCustomTemplate(project, template)),
+    saveUnitAsTemplate: async (source, name, repository = templateRepository) => {
+      // An open or retried dialog holds its committed unit even if a different project reuses the ID.
+      const { project, preview } = get()
+      const unit = typeof source === 'string'
+        ? (preview?.project ?? project).units.find(({ id }) => id === source)
+        : source
+      if (!unit) throw new Error('Меблеву одиницю не знайдено')
+      return repository.saveSnapshot(name, unit)
+    },
     duplicateUnit: (unitId) => appendUnit((project) => duplicateUnit(project, unitId)),
     removeUnit: (unitId) => perform(({ project, selection }) => ({
       project: removeUnit(project, unitId),

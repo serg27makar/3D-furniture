@@ -6,6 +6,7 @@ import { PartsListDialog } from './editor/components/PartsListDialog'
 import { isEditableKeyTarget } from './editor/keyboard'
 import { useEditorStore } from './editor/store'
 import { parseProjectV2, serializeProject } from './persistence/projectFile'
+import type { FurnitureUnit } from './domain/types'
 
 function prepareHistoryPress(event: PointerEvent<HTMLButtonElement>) {
   if (!event.isPrimary || event.button !== 0) return
@@ -29,6 +30,7 @@ export default function App() {
   const undo = useEditorStore((state) => state.undo)
   const redo = useEditorStore((state) => state.redo)
   const [partsOpen, setPartsOpen] = useState(false)
+  const [saveTemplate, setSaveTemplate] = useState<FurnitureUnit | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -81,7 +83,11 @@ export default function App() {
         </div>
       </header>
       <div className="status-row">{error && <div className="error-banner" role="alert">{error}<button onClick={() => setError(null)}>×</button></div>}</div>
-      <main className="workspace"><LibraryPanel /><EditorCanvas /><PropertiesPanel /></main>
+      <main className="workspace">
+        <LibraryPanel saveRequest={saveTemplate} onCloseSave={() => setSaveTemplate(null)} />
+        <EditorCanvas />
+        <PropertiesPanel onSaveTemplate={setSaveTemplate} />
+      </main>
       <PartsListDialog open={partsOpen} onClose={() => setPartsOpen(false)} />
     </div>
   )

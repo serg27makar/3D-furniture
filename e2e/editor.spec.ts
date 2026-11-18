@@ -1,5 +1,155 @@
 import { expect, test, type Page } from '@playwright/test'
 import { PerspectiveCamera, Vector3 } from 'three'
+import { readFile } from 'node:fs/promises'
+import type { FurnitureProjectV2 } from '../src/domain/types'
+
+async function downloadProject(page: Page) {
+  const pending = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Зберегти', exact: true }).click()
+  const path = await (await pending).path()
+  return { path, project: JSON.parse(await readFile(path, 'utf8')) as FurnitureProjectV2 }
+}
+
+test('reuses an edited template after reload and opens its independent project units after deleting the template', async ({ page }) => {
+  await page.goto('/')
+  const tree = page.getByRole('region', { name: 'Об’єкти проєкту' })
+  const catalog = page.getByRole('region', { name: 'Користувацькі шаблони' })
+  await page.getByRole('button', { name: 'Створити тумбочку' }).click()
+  await page.getByRole('button', { name: 'Додати полицю' }).click()
+  const material = page.getByRole('combobox', { name: 'Матеріал' })
+  await material.selectOption('plywood-18')
+  const front = page.getByRole('checkbox', { name: 'Передня', exact: true })
+  await front.check()
+  const bandThickness = page.getByRole('textbox', { name: 'Товщина кромки, мм' })
+  await bandThickness.fill('2,5')
+  await bandThickness.press('Enter')
+  await tree.getByRole('button', { name: 'Задня стінка', exact: true }).click()
+  await page.getByRole('button', { name: 'Видалити деталь' }).click()
+  await tree.getByRole('button', { name: 'Тумбочка', exact: true }).click()
+  const x = page.getByRole('textbox', { name: 'X, мм' })
+  await x.fill('1200')
+  await x.press('Enter')
+  const [source] = (await downloadProject(page)).project.units
+
+  const saveAction = page.getByRole('button', { name: 'Зберегти як шаблон' })
+  await saveAction.click()
+  const dialog = page.getByRole('dialog', { name: 'Зберегти шаблон' })
+  await expect(dialog.getByRole('textbox')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(saveAction).toBeFocused()
+  await saveAction.click()
+  await dialog.getByRole('textbox').fill('  Майстерня   600  ')
+  await dialog.getByRole('button', { name: 'Зберегти шаблон' }).click()
+  const add = catalog.getByRole('button', { name: 'Додати шаблон «Майстерня 600»' })
+  await expect(add).toBeVisible()
+  await expect(catalog.getByRole('status')).toHaveText('Шаблон збережено.')
+
+  await page.reload()
+  await expect(add).toBeVisible()
+  const undo = page.getByRole('button', { name: 'Скасувати', exact: true })
+  await expect(undo).toBeDisabled()
+  await add.click()
+  await undo.click()
+  await expect(tree.getByRole('button', { name: 'Майстерня 600', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Повторити', exact: true }).click()
+  await add.click()
+  const second = tree.getByRole('button', { name: 'Майстерня 600 2', exact: true })
+  await expect(second).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: 'Дублювати', exact: true }).click()
+  const three = (await downloadProject(page)).project
+  const allIds = three.units.flatMap(({ id, parts }) => [id, ...parts.map((part) => part.id)])
+  const sourceIds = new Set([source.id, ...source.parts.map(({ id }) => id)])
+  expect(new Set(allIds).size).toBe(allIds.length)
+  expect(allIds.every((id) => !sourceIds.has(id))).toBe(true)
+  const stripIds = (parts: typeof source.parts) => parts.map((part) => ({ ...part, id: undefined }))
+  for (const unit of three.units) {
+    expect(stripIds(unit.parts)).toEqual(stripIds(source.parts))
+    expect(unit.params).toEqual(source.params)
+    expect(unit.position).not.toEqual(source.position)
+  }
+  expect(new Set(three.units.map(({ position }) => JSON.stringify(position))).size).toBe(3)
+
+  const secondRow = second.locator('../..')
+  await secondRow.getByRole('button', { name: 'Полиця 2', exact: true }).click()
+  await front.uncheck()
+  const edited = (await downloadProject(page)).project
+  expect(edited.units[0]).toEqual(three.units[0])
+  expect(edited.units[2]).toEqual(three.units[2])
+  expect(edited.units[1].parts.find(({ role }) => role === 'shelf-2')?.edgeBanding.sides).toEqual([])
+  await add.click()
+  const fourth = (await downloadProject(page)).project.units[3]
+  expect(stripIds(fourth.parts)).toEqual(stripIds(source.parts))
+
+  await catalog.getByRole('button', { name: 'Дії шаблону «Майстерня 600»' }).click()
+  await catalog.getByRole('button', { name: 'Перейменувати', exact: true }).click()
+  const rename = page.getByRole('dialog', { name: 'Перейменувати шаблон' })
+  await rename.getByRole('textbox').fill('Шафа майстра')
+  await rename.getByRole('button', { name: 'Перейменувати' }).click()
+  const actions = catalog.getByRole('button', { name: 'Дії шаблону «Шафа майстра»' })
+  await expect(actions).toBeVisible()
+  await expect(catalog.getByRole('heading')).toBeFocused()
+  await expect(add).toHaveCount(0)
+  await actions.click()
+  await catalog.getByRole('button', { name: 'Видалити шаблон' }).click()
+  const remove = page.getByRole('dialog', { name: 'Видалити шаблон' })
+  await expect(remove.getByRole('button', { name: 'Скасувати' })).toBeFocused()
+  await remove.getByRole('button', { name: 'Скасувати' }).click()
+  await expect(actions).toBeFocused()
+  await actions.click()
+  await catalog.getByRole('button', { name: 'Видалити шаблон' }).click()
+  await remove.getByRole('button', { name: 'Видалити шаблон' }).click()
+  await expect(catalog.getByText('Користувацьких шаблонів ще немає.')).toBeVisible()
+  const saved = await downloadProject(page)
+  expect(saved.project.units).toEqual([...edited.units, fourth])
+
+  await page.reload()
+  await page.locator('input[type=file]').setInputFiles(saved.path)
+  await expect(catalog.getByText('Користувацьких шаблонів ще немає.')).toBeVisible()
+  await expect(second).toBeVisible()
+  expect((await downloadProject(page)).project).toEqual(saved.project)
+})
+
+test('shows IndexedDB errors with retry and no false save confirmation', async ({ page }) => {
+  await page.addInitScript(() => {
+    const open = IDBFactory.prototype.open
+    Object.defineProperty(IDBFactory.prototype, 'open', {
+      configurable: true,
+      value(this: IDBFactory, ...args: Parameters<IDBFactory['open']>) {
+        if (document.documentElement.dataset.allowTemplates !== 'true') throw new DOMException('Blocked by test', 'SecurityError')
+        return open.apply(this, args)
+      },
+    })
+  })
+  await page.goto('/')
+  const catalog = page.getByRole('region', { name: 'Користувацькі шаблони' })
+  const alert = catalog.getByRole('alert')
+  await expect(alert).toContainText('Локальне сховище шаблонів недоступне')
+  await page.evaluate(() => { document.documentElement.dataset.allowTemplates = 'true' })
+  await catalog.getByRole('button', { name: 'Оновити список' }).click()
+  await expect(catalog.getByText('Користувацьких шаблонів ще немає.')).toBeVisible()
+  await expect(catalog.getByRole('heading')).toBeFocused()
+  await page.evaluate(() => { document.documentElement.dataset.allowTemplates = 'false' })
+  await page.getByRole('button', { name: 'Створити тумбочку' }).click()
+  await page.getByRole('button', { name: 'Зберегти як шаблон' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Зберегти шаблон' })
+  await dialog.getByRole('textbox').fill('Локальний шаблон')
+  await dialog.getByRole('button', { name: 'Зберегти шаблон' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(catalog.getByText('Шаблон збережено.')).toHaveCount(0)
+  const retry = catalog.getByRole('button', { name: 'Повторити дію' })
+  await expect(retry).toBeVisible()
+  await page.evaluate(() => { document.documentElement.dataset.allowTemplates = 'true' })
+  await retry.click()
+  await expect(dialog.getByRole('textbox')).toHaveValue('Локальний шаблон')
+  await dialog.getByRole('button', { name: 'Скасувати' }).click()
+  await expect(retry).toBeFocused()
+  await retry.click()
+  await expect(dialog.getByRole('textbox')).toHaveValue('Локальний шаблон')
+  await dialog.getByRole('button', { name: 'Зберегти шаблон' }).click()
+  await expect(catalog.getByRole('button', { name: 'Додати шаблон «Локальний шаблон»' })).toBeVisible()
+  await expect(alert).toHaveCount(0)
+})
 
 test('creates a cabinet, adds a shelf and opens the parts specification', async ({ page }) => {
   await page.goto('/')

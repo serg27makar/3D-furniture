@@ -24,7 +24,9 @@ const unitDimensions = {
   panelThickness: 'Товщина плити, мм',
 }
 
-function UnitProperties({ unit }: { unit: FurnitureUnit }) {
+type SaveTemplateHandler = (unit: FurnitureUnit) => void
+
+function UnitProperties({ unit, onSaveTemplate }: { unit: FurnitureUnit; onSaveTemplate?: SaveTemplateHandler }) {
   const moveUnit = useEditorStore((state) => state.moveUnit)
   const resizeUnit = useEditorStore((state) => state.resizeUnit)
   const duplicateUnit = useEditorStore((state) => state.duplicateUnit)
@@ -57,6 +59,10 @@ function UnitProperties({ unit }: { unit: FurnitureUnit }) {
         if (current && current.position[axis] !== value) moveUnit(unit.id, { ...current.position, [axis]: value })
       }} />
       <div className="unit-actions">
+        {onSaveTemplate && <button type="button" className="button secondary wide" onClick={() => {
+          const current = committedUnit()
+          if (current) onSaveTemplate(current)
+        }}>Зберегти як шаблон</button>}
         <button type="button" className="button secondary" onClick={() => duplicateUnit(unit.id)}>Дублювати</button>
         <button type="button" className="button danger" onClick={() => removeUnit(unit.id)}>Видалити</button>
       </div>
@@ -64,7 +70,7 @@ function UnitProperties({ unit }: { unit: FurnitureUnit }) {
   )
 }
 
-export function PropertiesPanel() {
+export function PropertiesPanel({ onSaveTemplate }: { onSaveTemplate?: SaveTemplateHandler }) {
   const selected = useEditorStore((state) => getSelectedPart(state.project, state.selection))
   const unit = useEditorStore(({ project, selection }) => selection?.type === 'unit'
     ? project.units.find((candidate) => candidate.id === selection.unitId)
@@ -72,7 +78,7 @@ export function PropertiesPanel() {
   const update = useEditorStore((state) => state.updateSelected)
   const remove = useEditorStore((state) => state.deleteSelected)
   const setMaterial = useEditorStore((state) => state.setSelectedMaterial)
-  if (unit) return <UnitProperties key={unit.id} unit={unit} />
+  if (unit) return <UnitProperties key={unit.id} unit={unit} onSaveTemplate={onSaveTemplate} />
   if (!selected) return <aside className="panel properties empty"><div><h2>Властивості</h2><p>Виберіть меблеву одиницю або деталь.</p></div></aside>
 
   const committedPart = () => {
