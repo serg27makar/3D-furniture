@@ -20,8 +20,9 @@ export interface CustomTemplateRepository {
   list(): Promise<readonly CustomTemplate[]>
   /** Captures the current parts in unit-local coordinates and commits them under a unique name. */
   saveSnapshot(name: string, unit: FurnitureUnit): Promise<CustomTemplate>
-  rename(id: string, name: string): Promise<CustomTemplate>
-  delete(id: string): Promise<void>
+  /** Optionally compare the caller's displayed name in the same write transaction. */
+  rename(id: string, name: string, expectedName?: string): Promise<CustomTemplate>
+  delete(id: string, expectedName?: string): Promise<void>
 }
 
 const messages = {
@@ -29,6 +30,7 @@ const messages = {
   'duplicate-name': 'Шаблон із такою назвою вже існує',
   'built-in': 'Вбудований шаблон і його назву зарезервовано',
   'not-found': 'Користувацький шаблон не знайдено',
+  stale: 'Назва шаблону змінилася. Виберіть шаблон в оновленому списку.',
   'invalid-snapshot': 'Дані користувацького шаблону пошкоджені або некоректні',
   'unsupported-version': 'Версія сховища шаблонів не підтримується',
   unavailable: 'Локальне сховище шаблонів недоступне',

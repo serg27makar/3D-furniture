@@ -24,7 +24,7 @@ const unitDimensions = {
   panelThickness: 'Товщина плити, мм',
 }
 
-type SaveTemplateHandler = (unit: FurnitureUnit) => void
+type SaveTemplateHandler = (unit: FurnitureUnit, opener: HTMLButtonElement) => void
 
 function UnitProperties({ unit, onSaveTemplate }: { unit: FurnitureUnit; onSaveTemplate?: SaveTemplateHandler }) {
   const moveUnit = useEditorStore((state) => state.moveUnit)
@@ -59,9 +59,9 @@ function UnitProperties({ unit, onSaveTemplate }: { unit: FurnitureUnit; onSaveT
         if (current && current.position[axis] !== value) moveUnit(unit.id, { ...current.position, [axis]: value })
       }} />
       <div className="unit-actions">
-        {onSaveTemplate && <button type="button" className="button secondary wide" onClick={() => {
+        {onSaveTemplate && <button type="button" className="button secondary wide" onClick={(event) => {
           const current = committedUnit()
-          if (current) onSaveTemplate(current)
+          if (current) onSaveTemplate(current, event.currentTarget)
         }}>Зберегти як шаблон</button>}
         <button type="button" className="button secondary" onClick={() => duplicateUnit(unit.id)}>Дублювати</button>
         <button type="button" className="button danger" onClick={() => removeUnit(unit.id)}>Видалити</button>

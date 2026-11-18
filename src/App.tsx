@@ -30,7 +30,7 @@ export default function App() {
   const undo = useEditorStore((state) => state.undo)
   const redo = useEditorStore((state) => state.redo)
   const [partsOpen, setPartsOpen] = useState(false)
-  const [saveTemplate, setSaveTemplate] = useState<FurnitureUnit | null>(null)
+  const [saveTemplate, setSaveTemplate] = useState<{ unit: FurnitureUnit; opener: HTMLButtonElement } | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -84,9 +84,9 @@ export default function App() {
       </header>
       <div className="status-row">{error && <div className="error-banner" role="alert">{error}<button onClick={() => setError(null)}>×</button></div>}</div>
       <main className="workspace">
-        <LibraryPanel saveRequest={saveTemplate} onCloseSave={() => setSaveTemplate(null)} />
+        <LibraryPanel saveRequest={saveTemplate?.unit} saveOpener={saveTemplate?.opener} onCloseSave={() => setSaveTemplate(null)} />
         <EditorCanvas />
-        <PropertiesPanel onSaveTemplate={setSaveTemplate} />
+        <PropertiesPanel onSaveTemplate={(unit, opener) => setSaveTemplate({ unit, opener })} />
       </main>
       <PartsListDialog open={partsOpen} onClose={() => setPartsOpen(false)} />
     </div>

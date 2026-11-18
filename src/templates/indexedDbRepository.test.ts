@@ -104,6 +104,17 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 describe('custom template repository contract', () => {
+  it('rejects stale rename and delete operations inside their write transactions', async () => {
+    const first = await repository.saveSnapshot('Первісна назва', editedUnit())
+    const otherTab = createIndexedDbRepository({ indexedDB, databaseName })
+    await otherTab.rename(first.id, 'Нова назва')
+    await expect(repository.rename(first.id, 'Застаріле редагування', first.name)).rejects.toMatchObject({ code: 'stale' })
+    await expect(repository.delete(first.id, first.name)).rejects.toMatchObject({ code: 'stale' })
+    expect(await repository.list()).toEqual([{ ...first, name: 'Нова назва' }])
+    await expect(repository.delete(first.id, 'Нова назва')).resolves.toBeUndefined()
+    await expect(repository.list()).resolves.toEqual([])
+  })
+
   it('persists the selected edited construction in a new repository', async () => {
     const unit = editedUnit()
     const pendingSave = repository.saveSnapshot('  Полиця   для кухні ', unit)

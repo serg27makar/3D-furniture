@@ -78,6 +78,7 @@ test('reuses an edited template after reload and opens its independent project u
   expect(edited.units[2]).toEqual(three.units[2])
   expect(edited.units[1].parts.find(({ role }) => role === 'shelf-2')?.edgeBanding.sides).toEqual([])
   await add.click()
+  await expect(tree.getByRole('button', { name: 'Майстерня 600 3', exact: true })).toHaveAttribute('aria-pressed', 'true')
   const fourth = (await downloadProject(page)).project.units[3]
   expect(stripIds(fourth.parts)).toEqual(stripIds(source.parts))
 
@@ -110,7 +111,7 @@ test('reuses an edited template after reload and opens its independent project u
   expect((await downloadProject(page)).project).toEqual(saved.project)
 })
 
-test('shows IndexedDB errors with retry and no false save confirmation', async ({ page }) => {
+async function verifySaveTemplateRetry(page: Page, keepOpener: boolean) {
   await page.addInitScript(() => {
     const open = IDBFactory.prototype.open
     Object.defineProperty(IDBFactory.prototype, 'open', {
@@ -131,25 +132,170 @@ test('shows IndexedDB errors with retry and no false save confirmation', async (
   await expect(catalog.getByRole('heading')).toBeFocused()
   await page.evaluate(() => { document.documentElement.dataset.allowTemplates = 'false' })
   await page.getByRole('button', { name: 'Створити тумбочку' }).click()
-  await page.getByRole('button', { name: 'Зберегти як шаблон' }).click()
+  const saveOpener = page.getByRole('button', { name: 'Зберегти як шаблон' })
+  await saveOpener.click()
   const dialog = page.getByRole('dialog', { name: 'Зберегти шаблон' })
   await dialog.getByRole('textbox').fill('Локальний шаблон')
   await dialog.getByRole('button', { name: 'Зберегти шаблон' }).click()
   await expect(dialog).toBeHidden()
   await expect(catalog.getByText('Шаблон збережено.')).toHaveCount(0)
   const retry = catalog.getByRole('button', { name: 'Повторити дію' })
-  await expect(retry).toBeVisible()
-  await page.evaluate(() => { document.documentElement.dataset.allowTemplates = 'true' })
-  await retry.click()
-  await expect(dialog.getByRole('textbox')).toHaveValue('Локальний шаблон')
-  await dialog.getByRole('button', { name: 'Скасувати' }).click()
   await expect(retry).toBeFocused()
-  await retry.click()
+  await page.evaluate(() => { document.documentElement.dataset.allowTemplates = 'true' })
+  await page.keyboard.press('Enter')
   await expect(dialog.getByRole('textbox')).toHaveValue('Локальний шаблон')
-  await dialog.getByRole('button', { name: 'Зберегти шаблон' }).click()
-  await expect(catalog.getByRole('button', { name: 'Додати шаблон «Локальний шаблон»' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(retry).toBeFocused()
+  if (!keepOpener) {
+    await page.getByRole('button', { name: 'Новий проєкт' }).click()
+    await expect(saveOpener).toHaveCount(0)
+    await retry.focus()
+  }
+  await page.keyboard.press('Enter')
+  await expect(dialog.getByRole('textbox')).toHaveValue('Локальний шаблон')
+  await page.keyboard.press('Enter')
+  const saved = catalog.getByRole('button', { name: 'Додати шаблон «Локальний шаблон»' })
+  await expect(saved).toBeVisible()
   await expect(alert).toHaveCount(0)
+  await expect(keepOpener ? saveOpener : saved).toBeFocused()
+}
+
+for (const keepOpener of [true, false]) {
+  test(`shows IndexedDB errors with retry and focuses ${keepOpener ? 'the save opener' : 'the saved template'} after success`,
+    ({ page }) => verifySaveTemplateRetry(page, keepOpener))
+}
+
+async function saveCabinetTemplate(page: Page, name: string) {
+  await page.getByRole('button', { name: 'Створити тумбочку' }).click()
+  await page.getByRole('button', { name: 'Зберегти як шаблон' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Зберегти шаблон' })
+  await dialog.getByRole('textbox').fill(name)
+  await dialog.getByRole('button', { name: 'Зберегти шаблон' }).click()
+  await expect(page.getByRole('button', { name: `Додати шаблон «${name}»` })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Зберегти як шаблон' })).toBeFocused()
+}
+
+test('searches built-in and custom template names and clears with Escape', async ({ page }) => {
+  await page.goto('/')
+  await saveCabinetTemplate(page, 'Синій комод')
+  const query = page.getByRole('searchbox', { name: 'Пошук шаблонів' })
+  const builtIn = page.getByRole('button', { name: 'Створити тумбочку' })
+  const custom = page.getByRole('button', { name: 'Додати шаблон «Синій комод»' })
+  await query.fill('  СИНІИ\u0306   КОМ ')
+  await expect(custom).toBeVisible()
+  await expect(builtIn).toBeHidden()
+  const clear = page.getByRole('button', { name: 'Очистити пошук шаблонів' })
+  const actions = page.getByRole('button', { name: 'Дії шаблону «Синій комод»' })
+  await page.keyboard.press('Tab')
+  await expect(clear).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(custom).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(actions).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(actions).toHaveAttribute('aria-expanded', 'true')
+  await page.keyboard.press('Escape')
+  await expect(actions).toHaveAttribute('aria-expanded', 'false')
+  await expect(actions).toBeFocused()
+  await query.fill('ТУМБОЧ')
+  await expect(custom).toBeHidden()
+  await expect(builtIn).toBeVisible()
+  await query.fill('годинник')
+  await expect(page.getByText('За цим запитом шаблонів не знайдено.')).toBeVisible()
+  await query.press('Escape')
+  await expect(query).toBeFocused()
+  await expect(query).toHaveValue('')
+  await expect(builtIn).toBeVisible()
+  await expect(custom).toBeVisible()
 })
+
+test('refreshes a focused tab after another tab renames a template without clearing search', async ({ page, context }) => {
+  await page.goto('/')
+  await saveCabinetTemplate(page, 'Спільний комод')
+  const search = page.getByRole('searchbox', { name: 'Пошук шаблонів' })
+  await search.fill('спільний')
+
+  const other = await context.newPage()
+  await other.goto('/')
+  const catalog = other.getByRole('region', { name: 'Користувацькі шаблони' })
+  await catalog.getByRole('button', { name: 'Дії шаблону «Спільний комод»' }).click()
+  await catalog.getByRole('button', { name: 'Перейменувати' }).click()
+  const rename = other.getByRole('dialog', { name: 'Перейменувати шаблон' })
+  await rename.getByRole('textbox').fill('Спільний новий комод')
+  await rename.getByRole('button', { name: 'Перейменувати' }).click()
+  await expect(catalog.getByRole('button', { name: 'Додати шаблон «Спільний новий комод»' })).toBeVisible()
+
+  await page.bringToFront()
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(search).toHaveValue('спільний')
+  await expect(search).toBeFocused()
+  await expect(page.getByRole('button', { name: 'Додати шаблон «Спільний новий комод»' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Додати шаблон «Спільний комод»' })).toHaveCount(0)
+
+  const actions = page.getByRole('button', { name: 'Дії шаблону «Спільний новий комод»' })
+  await actions.focus()
+  await catalog.getByRole('button', { name: 'Дії шаблону «Спільний новий комод»' }).click()
+  await catalog.getByRole('button', { name: 'Видалити шаблон' }).click()
+  const confirm = other.getByRole('dialog', { name: 'Видалити шаблон' })
+  await confirm.getByRole('button', { name: 'Видалити шаблон' }).click()
+  await expect(catalog.getByText('Користувацьких шаблонів ще немає.')).toBeVisible()
+
+  await page.bringToFront()
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(actions).toHaveCount(0)
+  await expect(search).toBeFocused()
+  await expect(search).toHaveValue('спільний')
+})
+
+for (const operation of ['вставлення', 'перейменування', 'видалення'] as const) {
+  test(`recovers stale ${operation} after another tab deletes the definition`, async ({ page, context }) => {
+    // Force decisions at the action boundary, independently of the advisory focus refresh.
+    await page.addInitScript(() => window.addEventListener('focus', (event) => event.stopImmediatePropagation(), true))
+    await page.goto('/')
+    const name = 'Спільний комод'
+    await saveCabinetTemplate(page, name)
+    const catalog = page.getByRole('region', { name: 'Користувацькі шаблони' })
+    const add = catalog.getByRole('button', { name: `Додати шаблон «${name}»` })
+    const actions = catalog.getByRole('button', { name: `Дії шаблону «${name}»` })
+    const tree = page.getByRole('region', { name: 'Об’єкти проєкту' })
+    const created = tree.getByRole('button', { name, exact: true })
+    await add.click()
+    await expect(created).toBeVisible()
+
+    const second = await context.newPage()
+    await second.goto('/')
+    const otherCatalog = second.getByRole('region', { name: 'Користувацькі шаблони' })
+    await otherCatalog.getByRole('button', { name: `Дії шаблону «${name}»` }).click()
+    await otherCatalog.getByRole('button', { name: 'Видалити шаблон' }).click()
+    const otherConfirmation = second.getByRole('dialog', { name: 'Видалити шаблон' })
+    await otherConfirmation.getByRole('button', { name: 'Видалити шаблон' }).click()
+    await expect(otherCatalog.getByText('Користувацьких шаблонів ще немає.')).toBeVisible()
+
+    await expect(add).toBeVisible()
+    if (operation === 'вставлення') {
+      await add.click()
+    } else {
+      await actions.click()
+      if (operation === 'перейменування') {
+        await catalog.getByRole('button', { name: 'Перейменувати' }).click()
+        const rename = page.getByRole('dialog', { name: 'Перейменувати шаблон' })
+        await rename.getByRole('textbox').fill('Застаріла правка')
+        await rename.getByRole('button', { name: 'Перейменувати' }).click()
+      } else {
+        await catalog.getByRole('button', { name: 'Видалити шаблон' }).click()
+        const confirm = page.getByRole('dialog', { name: 'Видалити шаблон' })
+        await confirm.getByRole('button', { name: 'Видалити шаблон' }).click()
+      }
+    }
+    await expect(catalog.getByText('Шаблон більше не доступний у бібліотеці.')).toBeVisible()
+    await expect(catalog.getByText('Користувацьких шаблонів ще немає.')).toBeVisible()
+    await expect(catalog.getByRole('button', { name: 'Повторити дію' })).toHaveCount(0)
+    await expect(created).toBeVisible()
+    await expect(tree.getByRole('button', { name: `${name} 2`, exact: true })).toHaveCount(0)
+    await catalog.getByRole('button', { name: 'Закрити повідомлення' }).click()
+    await expect(catalog.getByText('Шаблон більше не доступний у бібліотеці.')).toBeHidden()
+  })
+}
 
 test('creates a cabinet, adds a shelf and opens the parts specification', async ({ page }) => {
   await page.goto('/')

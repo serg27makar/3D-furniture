@@ -152,25 +152,27 @@ export function createIndexedDbRepository({
         })
       })
     },
-    async rename(id, rawName) {
+    async rename(id, rawName, expectedName) {
       assertCustomTemplateId(id)
       const { name, nameKey } = validateTemplateName(rawName)
       return transact('readwrite', (store, complete, watch) => {
         watch(store.getAll(), (values) => {
           const stored = values.map(readStoredTemplate).find(({ snapshot }) => snapshot.id === id)
           if (!stored) throw new CustomTemplateError('not-found')
+          if (expectedName !== undefined && stored.snapshot.name !== expectedName) throw new CustomTemplateError('stale')
           const renamed = Object.freeze({ ...stored.snapshot, name })
           store.put({ ...renamed, nameKey })
           complete(renamed)
         })
       })
     },
-    async delete(id) {
+    async delete(id, expectedName) {
       assertCustomTemplateId(id)
       return transact('readwrite', (store, complete, watch) => {
         watch<unknown>(store.get(id), (value) => {
           if (value === undefined) throw new CustomTemplateError('not-found')
-          readStoredTemplate(value)
+          const { snapshot } = readStoredTemplate(value)
+          if (expectedName !== undefined && snapshot.name !== expectedName) throw new CustomTemplateError('stale')
           store.delete(id)
           complete(undefined)
         })
