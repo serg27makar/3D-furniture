@@ -13,6 +13,45 @@ function partWithRole(unit: FurnitureUnit, role: string): PartV2 {
 }
 
 describe('unit commands', () => {
+  it('adds independent corner benches at the nearest free positions and preserves them in a V2 round-trip', () => {
+    const project = addUnit(addUnit(empty, 'corner-bench'), 'corner-bench')
+    const [first, second] = project.units
+    const ids = project.units.flatMap((unit) => [unit.id, ...unit.parts.map(({ id }) => id)])
+    expect(new Set(ids).size).toBe(ids.length)
+    expect([first.name, second.name]).toEqual(['Кутова лавка', 'Кутова лавка 2'])
+    expect(first.templateVersion).toBe(1)
+    expect(first.position).toEqual({ x: 0, y: 0, z: 0 })
+    expect(second.position).toEqual({ x: 0, y: 0, z: 1420 })
+    expect(first.params).not.toBe(second.params)
+    expect(first.params).toEqual(second.params)
+
+    const firstCushion = partWithRole(first, 'seat-cushion-corner')
+    const secondCushion = partWithRole(second, 'seat-cushion-corner')
+    firstCushion.localPosition.y = 465
+    firstCushion.dimensions.width = 495
+    firstCushion.material.color = '#332211'
+    firstCushion.edgeBanding.sides.push('minU')
+    expect(secondCushion).toMatchObject({
+      localPosition: { y: 460 }, dimensions: { width: 500 },
+      material: { color: '#c9b9aa' }, edgeBanding: { sides: [] },
+    })
+    expect(parseProjectV2(serializeProject(project))).toEqual({ ok: true, project })
+  })
+
+  it('resizes a built-in corner-bench instance while keeping the frozen definition at its original dimensions', () => {
+    const template = getTemplate('corner-bench', 1)!
+    expect(Object.isFrozen(template)).toBe(true)
+    expect(Object.isFrozen(template.defaultParams)).toBe(true)
+    const project = addUnit(empty, 'corner-bench')
+    const [unit] = project.units
+
+    const [resized] = resizeUnit(project, unit.id, { rightLength: 1500 }).units
+    expect(partWithRole(resized, 'seat-cushion-right').dimensions.width).toBe(1000)
+    expect(partWithRole(unit, 'seat-cushion-right').dimensions.width).toBe(900)
+    expect(template.defaultParams.rightLength).toBe(1400)
+    expect(addUnit(empty, 'corner-bench').units[0].params.rightLength).toBe(1400)
+  })
+
   it('adds two independent cabinets with stable roles and document-wide unique IDs', () => {
     const firstProject = addUnit(empty, 'cabinet')
     // A V2 file can already contain IDs that resemble generated IDs.

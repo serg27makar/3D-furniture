@@ -1,5 +1,8 @@
 import type { FurnitureUnit, PartV2 } from '../types'
 import { cabinetName, generateCabinetParts, resizeCabinet, validateCabinetParams } from './cabinet'
+import {
+  cornerBenchDefaultParams, cornerBenchName, generateCornerBenchParts, resizeCornerBench, validateCornerBenchParams,
+} from './cornerBench'
 
 export interface TemplateDefinition {
   readonly id: string
@@ -20,6 +23,15 @@ export const builtInTemplates: readonly TemplateDefinition[] = Object.freeze([
     validate: validateCabinetParams,
     generate: generateCabinetParts,
     resize: resizeCabinet,
+  }),
+  Object.freeze({
+    id: 'corner-bench',
+    name: cornerBenchName,
+    version: 1,
+    defaultParams: cornerBenchDefaultParams,
+    validate: validateCornerBenchParams,
+    generate: generateCornerBenchParts,
+    resize: resizeCornerBench,
   }),
 ])
 

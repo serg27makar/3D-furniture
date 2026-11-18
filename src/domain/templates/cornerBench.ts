@@ -1,0 +1,149 @@
+import { defaultMaterial } from '../../editor/factories'
+import { getFinishedPartBounds, hasValidUnitPartBounds } from '../edgeBanding'
+import type { Axis, FurnitureUnit, Material, PartV2 } from '../types'
+import { hasFiniteOrderedBounds, validateDimensions } from '../validation'
+
+export const cornerBenchName = 'Кутова лавка'
+export const cornerBenchDefaultParams = Object.freeze({
+  leftLength: 1320,
+  rightLength: 1400,
+  depth: 500,
+  seatHeight: 500,
+  totalHeight: 950,
+  legClearance: 220,
+  plinthRecess: 330,
+  panelThickness: 18,
+  cushionThickness: 80,
+  backThickness: 80,
+})
+
+const wood = Object.freeze({ ...defaultMaterial })
+const fabric = { id: 'fabric-light', name: 'Світла тканина', color: '#c9b9aa' }
+type CornerBenchPart = Omit<PartV2, 'id'>
+
+export function generateCornerBenchParts(params: Readonly<Record<string, number>>): CornerBenchPart[] {
+  if (Object.keys(cornerBenchDefaultParams).some((key) => !Number.isFinite(params[key]))
+    || !Object.values(params).every(Number.isFinite)) {
+    throw new Error('Параметри кутової лавки мають бути скінченними числами')
+  }
+  const {
+    leftLength, rightLength, depth, seatHeight, totalHeight, legClearance,
+    plinthRecess, panelThickness: panel, cushionThickness: cushion, backThickness: back,
+  } = params
+  // Measure from the junction of the walls, then center the footprint on the unit's X/Z origin.
+  function part(
+    role: string, name: string, kind: PartV2['kind'], thicknessAxis: Axis,
+    [x, y, z]: [number, number, number], [width, height, partDepth]: [number, number, number],
+    material: Omit<Material, 'thickness'> = wood,
+  ): CornerBenchPart {
+    const size = { x: width, y: height, z: partDepth }
+    return {
+      role, name, kind, thicknessAxis,
+      localPosition: { x: x - rightLength / 2 + width / 2, y: y + height / 2, z: z - leftLength / 2 + partDepth / 2 },
+      dimensions: { width, height, depth: partDepth },
+      material: { ...material, thickness: size[thicknessAxis] },
+      edgeBanding: { sides: [], thickness: 1, includedInFinishedSize: false },
+    }
+  }
+
+  const seatBottom = seatHeight - cushion
+  const baseBottom = seatBottom - panel
+  const supportHeight = baseBottom - legClearance
+  const backHeight = totalHeight - seatHeight
+  const rightSpan = rightLength - depth
+  const leftSpan = leftLength - depth
+  const plinthFace = depth - plinthRecess
+  const supportDepth = depth - 2 * panel
+  const backFace = panel + back
+
+  if (panel <= 0 || cushion <= 0 || back <= 0 || legClearance <= 0) {
+    throw new Error('Товщина деталей і просвіт для ніг мають бути додатними')
+  }
+  if (rightSpan <= 2 * panel || leftSpan <= 2 * panel || supportDepth <= 0 || depth <= backFace) {
+    throw new Error('Довжини або глибина крил не залишають місця для опор і спинок')
+  }
+  if (supportHeight <= 0 || backHeight <= 0) {
+    throw new Error('Замала висота для просвіту, основи сидіння, подушок або спинок')
+  }
+  if (plinthRecess < 0 || plinthRecess > depth - panel) {
+    throw new Error('Заглиблення цоколя має залишати цоколь у межах глибини лавки')
+  }
+
+  const parts = [
+    part('seat-base-corner', 'Основа кутового сидіння', 'panel', 'y', [0, baseBottom, 0], [depth, panel, depth]),
+    part('seat-base-right', 'Основа правого сидіння', 'panel', 'y', [depth, baseBottom, 0], [rightSpan, panel, depth]),
+    part('seat-base-left', 'Основа лівого сидіння', 'panel', 'y', [0, baseBottom, depth], [depth, panel, leftSpan]),
+    part('seat-cushion-corner', 'Кутова подушка сидіння', 'board', 'y', [0, seatBottom, 0], [depth, cushion, depth], fabric),
+    part('seat-cushion-right', 'Права подушка сидіння', 'board', 'y', [depth, seatBottom, 0], [rightSpan, cushion, depth], fabric),
+    part('seat-cushion-left', 'Ліва подушка сидіння', 'board', 'y', [0, seatBottom, depth], [depth, cushion, leftSpan], fabric),
+
+    // Butt the two perpendicular panels and cushions at the corner without overlapping their volumes.
+    part('back-panel-corner-right', 'Права панель кутової спинки', 'back', 'z',
+      [0, seatHeight, 0], [depth, backHeight, panel]),
+    part('back-panel-corner-left', 'Ліва панель кутової спинки', 'back', 'x',
+      [0, seatHeight, panel], [panel, backHeight, depth - panel]),
+    part('back-panel-right', 'Панель правої спинки', 'back', 'z',
+      [depth, seatHeight, 0], [rightSpan, backHeight, panel]),
+    part('back-panel-left', 'Панель лівої спинки', 'back', 'x',
+      [0, seatHeight, depth], [panel, backHeight, leftSpan]),
+    part('back-cushion-corner-right', 'Права м’яка частина кутової спинки', 'back', 'z',
+      [panel, seatHeight, panel], [depth - panel, backHeight, back], fabric),
+    part('back-cushion-corner-left', 'Ліва м’яка частина кутової спинки', 'back', 'x',
+      [panel, seatHeight, backFace], [back, backHeight, depth - backFace], fabric),
+    part('back-cushion-right', 'Права м’яка спинка', 'back', 'z',
+      [depth, seatHeight, panel], [rightSpan, backHeight, back], fabric),
+    part('back-cushion-left', 'Ліва м’яка спинка', 'back', 'x',
+      [panel, seatHeight, depth], [back, backHeight, leftSpan], fabric),
+
+    part('rear-right', 'Права задня опора', 'panel', 'z', [0, legClearance, 0], [rightLength, supportHeight, panel]),
+    part('rear-left', 'Ліва задня опора', 'panel', 'x', [0, legClearance, panel], [panel, supportHeight, leftLength - panel]),
+    part('front-right', 'Права передня опора', 'panel', 'z',
+      [depth, legClearance, depth - panel], [rightSpan, supportHeight, panel]),
+    part('front-left', 'Ліва передня опора', 'panel', 'x',
+      [depth - panel, legClearance, depth], [panel, supportHeight, leftSpan]),
+    part('end-right', 'Права торцева опора', 'panel', 'x',
+      [rightLength - panel, legClearance, panel], [panel, supportHeight, supportDepth]),
+    part('end-left', 'Ліва торцева опора', 'panel', 'z',
+      [panel, legClearance, leftLength - panel], [supportDepth, supportHeight, panel]),
+    part('intermediate-right', 'Права проміжна опора', 'panel', 'x',
+      [depth + (rightSpan / 2 - panel), legClearance, panel], [panel, supportHeight, supportDepth]),
+    part('intermediate-left', 'Ліва проміжна опора', 'panel', 'z',
+      [panel, legClearance, depth + (leftSpan / 2 - panel)], [supportDepth, supportHeight, panel]),
+    part('plinth-right', 'Правий цоколь', 'panel', 'z', [0, 0, plinthFace - panel], [rightLength, legClearance, panel]),
+    part('plinth-left', 'Лівий цоколь', 'panel', 'x',
+      [plinthFace - panel, 0, plinthFace], [panel, legClearance, leftLength - plinthFace]),
+  ]
+  for (const part of parts) {
+    const bounds = getFinishedPartBounds(part)
+    const { min, max } = bounds
+    if (!validateDimensions(part.dimensions).ok || !hasFiniteOrderedBounds(bounds)
+      || min.x === max.x || min.y === max.y || min.z === max.z) {
+      throw new Error('Габарити кутової лавки поза допустимим діапазоном')
+    }
+  }
+  return parts
+}
+
+export function validateCornerBenchParams(params: Readonly<Record<string, number>>): void {
+  generateCornerBenchParts(params)
+}
+
+export function resizeCornerBench(unit: FurnitureUnit, params: Record<string, number>): Pick<FurnitureUnit, 'parts' | 'params'> {
+  const generatedByRole = new Map(generateCornerBenchParts(params).map((part) => [part.role, part]))
+  // Iterate over the current instance so a deleted stock role stays deleted.
+  const parts = unit.parts.map((part) => {
+    const stock = generatedByRole.get(part.role)
+    if (!stock) return part
+    return {
+      ...part,
+      localPosition: stock.localPosition,
+      dimensions: stock.dimensions,
+      thicknessAxis: stock.thicknessAxis,
+      material: { ...part.material, thickness: stock.material.thickness },
+    }
+  })
+  if (!hasValidUnitPartBounds({ parts, position: unit.position })) {
+    throw new Error('Габарити кутової лавки поза допустимим діапазоном')
+  }
+  return { parts, params: { ...params } }
+}
