@@ -3,9 +3,11 @@ import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { migrateProject } from '../domain/migrateProject'
 import { builtInTemplates } from '../domain/templates/registry'
-import type { FurnitureProjectV2 } from '../domain/types'
+import type { FurnitureProjectV2, PartV2, Position } from '../domain/types'
 import { addUnit, projectEntityIds } from '../domain/units'
 import { getFinishedUnitBounds } from '../domain/edgeBanding'
+import { translateBounds } from '../domain/validation'
+import { parseProjectV2, serializeProject } from '../persistence/projectFile'
 import type { CustomTemplateRepository } from './CustomTemplateRepository'
 import { instantiateCustomTemplate } from './customTemplates'
 import { createIndexedDbRepository } from './indexedDbRepository'
@@ -40,6 +42,20 @@ function editedUnit() {
   return unit
 }
 
+function placementBoard(localPosition: Position, width: number, depth: number): PartV2 {
+  const unit = editedUnit()
+  return {
+    ...unit.parts[0],
+    id: 'test-board',
+    name: 'Дошка',
+    kind: 'board',
+    localPosition,
+    thicknessAxis: 'y',
+    dimensions: { width, height: 18, depth },
+    edgeBanding: { sides: [], thickness: 1, includedInFinishedSize: false },
+  }
+}
+
 function openDatabase(factory: IDBFactory, version: number, upgrade?: (db: IDBDatabase) => void): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = factory.open(databaseName, version)
@@ -57,6 +73,20 @@ async function insertRawRecord(factory: IDBFactory, value: unknown) {
       transaction.oncomplete = () => resolve()
       transaction.onabort = () => reject(transaction.error)
       transaction.objectStore('templates').add(value)
+    })
+  } finally {
+    db.close()
+  }
+}
+
+async function readRawRecords(factory: IDBFactory): Promise<unknown[]> {
+  const db = await openDatabase(factory, 1)
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = db.transaction('templates', 'readonly')
+      const request = transaction.objectStore('templates').getAll()
+      transaction.oncomplete = () => resolve(request.result)
+      transaction.onabort = () => reject(transaction.error)
     })
   } finally {
     db.close()
@@ -251,6 +281,53 @@ describe('custom template repository contract', () => {
     expect(second.name).toBe('Готова шафа 2')
     expect(second.parts[0].dimensions.height).toBe(850)
   })
+
+  it.each(['loose part', 'translated unit'] as const)('keeps the placement reopenable near a %s at extreme finite coordinates', async (obstacle) => {
+    const origin = { x: 0, y: 0, z: 0 }
+    const sourcePart = placementBoard({ x: 1.6e308, y: 0, z: 0 }, 2e307, 10)
+    const unit = { ...editedUnit(), position: origin, parts: [sourcePart] }
+    const source = { ...emptyProject, units: [unit] }
+    expect(parseProjectV2(serializeProject(source))).toEqual({ ok: true, project: source })
+    const saved = await repository.saveSnapshot('Дальня дошка', unit)
+
+    const owner = obstacle === 'loose part' ? origin : { x: 4e307, y: 0, z: 0 }
+    const blocker = placementBoard({ x: obstacle === 'loose part' ? 1.6e308 : 1.2e308, y: 0, z: 0 }, 2e307, 10)
+    const destination = obstacle === 'loose part'
+      ? { ...emptyProject, looseParts: [blocker] }
+      : { ...emptyProject, units: [{ ...editedUnit(), position: owner, parts: [blocker] }] }
+    expect(parseProjectV2(serializeProject(destination))).toEqual({ ok: true, project: destination })
+    const before = structuredClone(destination)
+    const next = instantiateCustomTemplate(destination, saved)
+    expect(parseProjectV2(serializeProject(next))).toEqual({ ok: true, project: next })
+    expect(destination).toEqual(before)
+    const placed = next.units.at(-1)!
+    expect(placed.parts[0].localPosition).toEqual(sourcePart.localPosition)
+    const occupied = translateBounds(getFinishedUnitBounds([blocker])!, owner)
+    const inserted = translateBounds(getFinishedUnitBounds(placed.parts)!, placed.position)
+    expect(
+      inserted.min.x >= occupied.max.x || inserted.max.x <= occupied.min.x
+      || inserted.min.z >= occupied.max.z || inserted.max.z <= occupied.min.z,
+    ).toBe(true)
+  })
+
+  it('reports unavailable placement when the free offsets cannot represent the translated finished bounds', async () => {
+    const origin = { x: 0, y: 0, z: 0 }
+    const oversized = placementBoard(origin, Number.MAX_VALUE, Number.MAX_VALUE)
+    const source = { ...editedUnit(), position: origin, parts: [oversized] }
+    const destination = { ...emptyProject, looseParts: [oversized] }
+    expect(parseProjectV2(serializeProject(destination))).toEqual({ ok: true, project: destination })
+    const saved = await repository.saveSnapshot('Широка дошка', source)
+    const before = structuredClone(destination)
+    expect(() => instantiateCustomTemplate(destination, saved)).toThrow(/вільне місце/)
+    expect(destination).toEqual(before)
+  })
+
+  it('validates the whole V2 project after placing custom parts', async () => {
+    const saved = await repository.saveSnapshot('Зразок', editedUnit())
+    const snapshot = { ...saved, params: { width: Number.NaN } }
+    expect(() => instantiateCustomTemplate(emptyProject, snapshot)).toThrow(/некоректн/)
+    expect(emptyProject.units).toEqual([])
+  })
 })
 
 describe('IndexedDB custom template adapter', () => {
@@ -280,13 +357,16 @@ describe('IndexedDB custom template adapter', () => {
       nameKey: 'пошкоджений',
       parts: [{ ...saved.parts[0], dimensions: { width: 0, height: 5, depth: 10 } }],
     })
+    const before = await readRawRecords(indexedDB)
     await expect(repository.list()).rejects.toMatchObject({ code: 'invalid-snapshot' })
+    await expect(repository.saveSnapshot('Новий', editedUnit())).rejects.toMatchObject({ code: 'invalid-snapshot' })
+    await expect(repository.rename(saved.id, 'Виправлений')).rejects.toMatchObject({ code: 'invalid-snapshot' })
     await expect(repository.rename('custom-corrupt', 'Виправлений')).rejects.toMatchObject({ code: 'invalid-snapshot' })
-    await repository.delete('custom-corrupt')
-    expect(await repository.list()).toEqual([saved])
+    await expect(repository.delete('custom-corrupt')).rejects.toMatchObject({ code: 'invalid-snapshot' })
+    expect(await readRawRecords(indexedDB)).toEqual(before)
   })
 
-  it('reports an unsupported stored snapshot version', async () => {
+  it('preserves future-version data when listing and mutating the catalog', async () => {
     const saved = await repository.saveSnapshot('Зразок', editedUnit())
     await insertRawRecord(indexedDB, {
       ...saved,
@@ -295,7 +375,29 @@ describe('IndexedDB custom template adapter', () => {
       nameKey: 'майбутній',
       schemaVersion: 2,
     })
+    const before = await readRawRecords(indexedDB)
     await expect(repository.list()).rejects.toMatchObject({ code: 'unsupported-version' })
+    await expect(repository.saveSnapshot('Новий', editedUnit())).rejects.toMatchObject({ code: 'unsupported-version' })
+    await expect(repository.rename(saved.id, 'Зміна')).rejects.toMatchObject({ code: 'unsupported-version' })
+    await expect(repository.rename('custom-future', 'Зміна')).rejects.toMatchObject({ code: 'unsupported-version' })
+    await expect(repository.delete('custom-future')).rejects.toMatchObject({ code: 'unsupported-version' })
+    expect(await readRawRecords(indexedDB)).toEqual(before)
+  })
+
+  it.each(['duplicate', 'incorrect-index-key'])('reports corrupt name metadata before checking the requested name %s', async (name) => {
+    const saved = await repository.saveSnapshot('Зразок', editedUnit())
+    await insertRawRecord(indexedDB, {
+      ...saved,
+      id: 'custom-mismatched-index',
+      name: 'Duplicate',
+      nameKey: 'incorrect-index-key',
+    })
+    const before = await readRawRecords(indexedDB)
+    await expect(repository.list()).rejects.toMatchObject({ code: 'invalid-snapshot' })
+    await expect(repository.saveSnapshot(name, editedUnit())).rejects.toMatchObject({ code: 'invalid-snapshot' })
+    await expect(repository.rename(saved.id, name)).rejects.toMatchObject({ code: 'invalid-snapshot' })
+    await expect(repository.delete('custom-mismatched-index')).rejects.toMatchObject({ code: 'invalid-snapshot' })
+    expect(await readRawRecords(indexedDB)).toEqual(before)
   })
 
   it('rejects a stored custom snapshot impersonating a built-in name', async () => {

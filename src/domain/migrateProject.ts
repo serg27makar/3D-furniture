@@ -71,7 +71,7 @@ function isFurnitureUnit(value: unknown): value is FurnitureUnit {
     && isArrayOf(unit.parts, isPartV2) && hasValidUnitPartBounds(unit)
 }
 
-function isProjectV2(value: unknown): value is FurnitureProjectV2 {
+export function isProjectV2(value: unknown): value is FurnitureProjectV2 {
   if (!isRecord(value) || value.version !== 2 || typeof value.name !== 'string'
     || !isArrayOf(value.units, isFurnitureUnit)
     || !isArrayOf(value.looseParts, isPartV2)) return false

@@ -1,12 +1,14 @@
-import { isPartV2 } from './migrateProject'
+import { getFinishedPartBounds, getFinishedUnitBounds } from './edgeBanding'
+import { isPartV2, isProjectV2 } from './migrateProject'
 import { getTemplate } from './templates/registry'
 import type { FurnitureProjectV2, FurnitureUnit, PartV2, Position } from './types'
-import { isFinitePosition } from './validation'
+import { hasFiniteOrderedBounds, isFinitePosition, translateBounds } from './validation'
 
 const placementClearance = 100
 const placementGrid = 10
 const origin = { x: 0, y: 0, z: 0 }
 type Footprint = { minX: number; maxX: number; minZ: number; maxZ: number }
+type OffsetRange = { min: number; max: number }
 
 export function projectEntityIds(project: FurnitureProjectV2): Set<string> {
   return new Set(project.units.flatMap((unit) => [unit.id, ...unit.parts.map((part) => part.id)])
@@ -27,19 +29,8 @@ function uniqueName(project: FurnitureProjectV2, base: string): string {
   return name
 }
 
-function partFootprint(part: Omit<PartV2, 'id'>, offset: Position): Footprint {
-  const { localPosition, dimensions, edgeBanding, thicknessAxis } = part
-  const x = localPosition.x + offset.x
-  const z = localPosition.z + offset.z
-  const { sides, thickness, includedInFinishedSize } = edgeBanding
-  const edge = (side: PartV2['edgeBanding']['sides'][number]) =>
-    !includedInFinishedSize && sides.includes(side) ? thickness : 0
-  return {
-    minX: x - dimensions.width / 2 - (thicknessAxis === 'x' ? 0 : edge('minU')),
-    maxX: x + dimensions.width / 2 + (thicknessAxis === 'x' ? 0 : edge('maxU')),
-    minZ: z - dimensions.depth / 2 - (thicknessAxis === 'z' ? 0 : edge('minV')),
-    maxZ: z + dimensions.depth / 2 + (thicknessAxis === 'z' ? 0 : edge('maxV')),
-  }
+function footprint({ min, max }: ReturnType<typeof getFinishedPartBounds>): Footprint {
+  return { minX: min.x, maxX: max.x, minZ: min.z, maxZ: max.z }
 }
 
 function union(left: Footprint, right: Footprint): Footprint {
@@ -51,13 +42,28 @@ function union(left: Footprint, right: Footprint): Footprint {
   }
 }
 
-function footprint(parts: Omit<PartV2, 'id'>[], offset: Position): Footprint | undefined {
-  if (parts.length === 0) return
-  return parts.map((part) => partFootprint(part, offset)).reduce(union)
+function unitFootprint({ parts, position }: FurnitureUnit): Footprint | undefined {
+  const bounds = getFinishedUnitBounds(parts)
+  if (bounds) return footprint(translateBounds(bounds, position))
 }
 
-function nearestFreeZ(blocked: Footprint[], x: number, anchorZ: number): number {
-  const snappedZ = Math.round(anchorZ / placementGrid) * placementGrid
+function gridOffsetRange(min: number, max: number): OffsetRange {
+  // Reserve enough finite coordinate range to translate both finished endpoints.
+  const minimum = -Number.MAX_VALUE - Math.min(0, min)
+  const maximum = Number.MAX_VALUE - Math.max(0, max)
+  return {
+    min: Math.ceil(minimum / placementGrid) * placementGrid,
+    max: Math.floor(maximum / placementGrid) * placementGrid,
+  }
+}
+
+function snapOffset(value: number, { min, max }: OffsetRange): number {
+  const snapped = Math.round(value / placementGrid) * placementGrid
+  return Math.max(min, Math.min(max, snapped))
+}
+
+function nearestFreeZ(blocked: Footprint[], x: number, anchorZ: number, allowedZ: OffsetRange): number | undefined {
+  const snappedZ = snapOffset(anchorZ, allowedZ)
   let minZ = -Infinity
   let maxZ = -Infinity
   for (const obstacle of blocked) {
@@ -70,19 +76,24 @@ function nearestFreeZ(blocked: Footprint[], x: number, anchorZ: number): number 
     maxZ = Math.max(maxZ, obstacle.maxZ)
   }
   if (minZ >= snappedZ || maxZ <= snappedZ) return snappedZ
+  if (minZ < allowedZ.min) return maxZ <= allowedZ.max ? maxZ : undefined
+  if (maxZ > allowedZ.max) return minZ
   return anchorZ - minZ < maxZ - anchorZ ? minZ : maxZ
 }
 
 function findFreePosition(project: FurnitureProjectV2, parts: PartV2[], sourcePosition?: Position): Position {
-  const localBounds = footprint(parts, origin)
-  const obstacles = project.units.map((unit) => footprint(unit.parts, unit.position))
+  const finishedBounds = getFinishedUnitBounds(parts)
+  const allowedX = gridOffsetRange(finishedBounds?.min.x ?? 0, finishedBounds?.max.x ?? 0)
+  const allowedZ = gridOffsetRange(finishedBounds?.min.z ?? 0, finishedBounds?.max.z ?? 0)
+  const obstacles = project.units.map(unitFootprint)
     .filter((bounds) => bounds !== undefined)
-    .concat(project.looseParts.map((part) => partFootprint(part, origin)))
-  if (!localBounds || obstacles.length === 0) {
+    .concat(project.looseParts.map((part) => footprint(getFinishedPartBounds(part))))
+  if (!finishedBounds || obstacles.length === 0) {
     const { x, y, z } = sourcePosition ?? origin
-    return { x: Math.round(x / placementGrid) * placementGrid, y, z: Math.round(z / placementGrid) * placementGrid }
+    return { x: snapOffset(x, allowedX), y, z: snapOffset(z, allowedZ) }
   }
 
+  const localBounds = footprint(finishedBounds)
   const scene = obstacles.reduce(union)
   const anchor = sourcePosition ?? {
     x: Math.min(scene.maxX, Math.max(scene.minX, origin.x)),
@@ -98,21 +109,30 @@ function findFreePosition(project: FurnitureProjectV2, parts: PartV2[], sourcePo
     minZ: Math.floor((bounds.minZ - localBounds.maxZ - placementClearance) / placementGrid) * placementGrid,
     maxZ: Math.ceil((bounds.maxZ - localBounds.minZ + placementClearance) / placementGrid) * placementGrid,
   })).sort((a, b) => a.minZ - b.minZ)
-  const snappedX = Math.round(anchor.x / placementGrid) * placementGrid
+  const snappedX = snapOffset(anchor.x, allowedX)
   const xs = new Set([snappedX, ...blocked.flatMap((bounds) => [bounds.maxX, bounds.minX])])
   let best: Position | undefined
   let shortestDistance = Infinity
   for (const x of xs) {
-    if (!Number.isFinite(x) || Math.abs(x - anchor.x) >= shortestDistance) continue
-    const z = nearestFreeZ(blocked, x, anchor.z)
+    if (x < allowedX.min || x > allowedX.max || Math.abs(x - anchor.x) >= shortestDistance) continue
+    const z = nearestFreeZ(blocked, x, anchor.z, allowedZ)
+    if (z === undefined) continue
+    const candidate = { x, y: anchor.y, z }
+    if (!hasFiniteOrderedBounds(translateBounds(finishedBounds, candidate))) continue
     const distance = Math.hypot(x - anchor.x, z - anchor.z)
     if (distance < shortestDistance) {
       shortestDistance = distance
-      best = { x, y: anchor.y, z }
+      best = candidate
     }
   }
   if (!best) throw new Error('Не вдалося знайти вільне місце для меблів')
   return best
+}
+
+function appendUnit(project: FurnitureProjectV2, unit: FurnitureUnit): FurnitureProjectV2 {
+  const next = { ...project, units: [...project.units, unit] }
+  if (!isProjectV2(next)) throw new Error('Розміщення меблів створило некоректний проєкт')
+  return next
 }
 
 export function addUnit(project: FurnitureProjectV2, templateId: string, overrides: Record<string, number> = {}): FurnitureProjectV2 {
@@ -152,7 +172,7 @@ export function addUnitFromParts(
     parts,
     position: findFreePosition(project, parts),
   }
-  return { ...project, units: [...project.units, unit] }
+  return appendUnit(project, unit)
 }
 
 export function duplicateUnit(project: FurnitureProjectV2, unitId: string): FurnitureProjectV2 {
@@ -164,7 +184,7 @@ export function duplicateUnit(project: FurnitureProjectV2, unitId: string): Furn
   unit.name = uniqueName(project, source.name)
   for (const part of unit.parts) part.id = reserveId(ids, `${unit.id}-${part.role}`)
   unit.position = findFreePosition(project, unit.parts, source.position)
-  return { ...project, units: [...project.units, unit] }
+  return appendUnit(project, unit)
 }
 
 export function removeUnit(project: FurnitureProjectV2, unitId: string): FurnitureProjectV2 {

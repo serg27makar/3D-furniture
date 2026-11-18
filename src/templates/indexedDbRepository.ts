@@ -143,19 +143,23 @@ export function createIndexedDbRepository({
     async saveSnapshot(rawName, unit) {
       const { name, nameKey } = validateTemplateName(rawName)
       const snapshot = createCustomTemplateSnapshot(name, unit)
-      return transact('readwrite', (store, complete) => {
-        store.add({ ...snapshot, nameKey })
-        complete(snapshot)
+      return transact('readwrite', (store, complete, watch) => {
+        watch(store.getAll(), (values) => {
+          // Validate persisted names before the unique index can interpret a bad key as a conflict.
+          values.forEach(readStoredTemplate)
+          store.add({ ...snapshot, nameKey })
+          complete(snapshot)
+        })
       })
     },
     async rename(id, rawName) {
       assertCustomTemplateId(id)
       const { name, nameKey } = validateTemplateName(rawName)
       return transact('readwrite', (store, complete, watch) => {
-        watch<unknown>(store.get(id), (value) => {
-          if (value === undefined) throw new CustomTemplateError('not-found')
-          const { snapshot } = readStoredTemplate(value)
-          const renamed = Object.freeze({ ...snapshot, name })
+        watch(store.getAll(), (values) => {
+          const stored = values.map(readStoredTemplate).find(({ snapshot }) => snapshot.id === id)
+          if (!stored) throw new CustomTemplateError('not-found')
+          const renamed = Object.freeze({ ...stored.snapshot, name })
           store.put({ ...renamed, nameKey })
           complete(renamed)
         })
@@ -164,9 +168,10 @@ export function createIndexedDbRepository({
     async delete(id) {
       assertCustomTemplateId(id)
       return transact('readwrite', (store, complete, watch) => {
-        watch(store.getKey(id), (key) => {
-          if (key === undefined) throw new CustomTemplateError('not-found')
-          store.delete(key)
+        watch<unknown>(store.get(id), (value) => {
+          if (value === undefined) throw new CustomTemplateError('not-found')
+          readStoredTemplate(value)
+          store.delete(id)
           complete(undefined)
         })
       })
