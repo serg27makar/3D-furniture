@@ -1,7 +1,8 @@
-import { getFinishedPartBounds } from '../edgeBanding'
+import { getFinishedPartBounds, hasValidFinishedPartBounds } from '../edgeBanding'
 import type { Axis, FurnitureProject, FurnitureProjectV2, FurnitureUnit, PartV2, Position } from '../types'
-import { validateDimensions } from '../validation'
+import { translateBounds, validateDimensions } from '../validation'
 import { defaultMaterial } from '../../editor/factories'
+import { signedOverlap } from '../../geometry/aabb'
 
 export interface CabinetParams {
   width: number
@@ -84,31 +85,71 @@ export function generateCabinetParts(params: Readonly<Record<string, number>>): 
   return generateParts(params, (index) => minimumShelfCenter(t, index) + freeHeight * ((index + 1) / (shelfCount + 1)))
 }
 
-export function findCabinetShelfCenter(
-  project: FurnitureProjectV2, cabinet: FurnitureUnit, shelf: PartV2, left: PartV2, right: PartV2,
-): number | undefined {
-  const { min, max } = getFinishedPartBounds(shelf)
+export function createCabinetShelf(
+  project: FurnitureProjectV2, cabinet: FurnitureUnit, number: number,
+): CabinetPart {
+  const side = (role: string) => cabinet.parts.find((part) =>
+    part.role === role && part.kind === 'panel' && part.thicknessAxis === 'x')
+  const left = side('left')
+  const right = side('right')
+  if (!left || !right) throw new Error(`У «${cabinet.name}» для полиці потрібні ліва й права боковини`)
+
   const leftBounds = getFinishedPartBounds(left)
   const rightBounds = getFinishedPartBounds(right)
+  const minX = leftBounds.max.x
+  const maxX = rightBounds.min.x
+  const minY = Math.max(leftBounds.min.y, rightBounds.min.y)
+  const maxY = Math.min(leftBounds.max.y, rightBounds.max.y)
+  const maxZ = Math.min(leftBounds.max.z, rightBounds.max.z)
+  let minZ = Math.max(leftBounds.min.z, rightBounds.min.z)
+
+  // A structural back sets the rear edge of a shelf when it crosses the opening.
+  const back = cabinet.parts.find((part) => part.role === 'back' && part.kind === 'back' && part.thicknessAxis === 'z')
+  if (back) {
+    const { min, max } = getFinishedPartBounds(back)
+    if (min.x < maxX && max.x > minX && min.y < maxY && max.y > minY && min.z < maxZ) {
+      minZ = Math.max(minZ, max.z)
+    }
+  }
+
+  const noSpace = `Недостатньо місця для додавання полиці у «${cabinet.name}»`
+  const thickness = left.dimensions.width
+  const dimensions = { width: maxX - minX, height: thickness, depth: maxZ - minZ }
+  if (!validateDimensions(dimensions).ok) throw new Error(noSpace)
+  const shelf: CabinetPart = {
+    role: `shelf-${number}`,
+    name: `Полиця ${number}`,
+    kind: 'shelf',
+    localPosition: { x: minX / 2 + maxX / 2, y: 0, z: minZ / 2 + maxZ / 2 },
+    dimensions,
+    thicknessAxis: 'y',
+    material: { ...cabinetMaterial, thickness },
+    edgeBanding: { sides: [], thickness: 1, includedInFinishedSize: false },
+  }
+  const y = findCabinetShelfCenter(project, cabinet, shelf, minY, maxY)
+  if (y === undefined) throw new Error(noSpace)
+  shelf.localPosition.y = y
+  if (!hasValidFinishedPartBounds(shelf, cabinet.position)) throw new Error(noSpace)
+  return shelf
+}
+
+function findCabinetShelfCenter(
+  project: FurnitureProjectV2, cabinet: FurnitureUnit, shelf: CabinetPart, minY: number, maxY: number,
+): number | undefined {
+  const shelfBounds = getFinishedPartBounds(shelf)
   const partBounds = cabinet.parts.map((part) => ({ role: part.role, ...getFinishedPartBounds(part) }))
   const bottom = partBounds.find((bounds) => bounds.role === 'bottom')
   const top = partBounds.find((bounds) => bounds.role === 'top')
-  let cursor = Math.max(leftBounds.min.y, rightBounds.min.y, bottom?.max.y ?? -Infinity)
-  const limit = Math.min(leftBounds.max.y, rightBounds.max.y, top?.min.y ?? Infinity)
-  const inCabinetSpace = (parts: PartV2[], position: Position) => {
-    const x = position.x - cabinet.position.x
-    const y = position.y - cabinet.position.y
-    const z = position.z - cabinet.position.z
-    return parts.map((part) => {
-      const local = part.localPosition
-      return getFinishedPartBounds({ ...part, localPosition: { x: local.x + x, y: local.y + y, z: local.z + z } })
-    })
-  }
+  let cursor = Math.max(minY, bottom?.max.y ?? -Infinity)
+  const limit = Math.min(maxY, top?.min.y ?? Infinity)
+  const { x, y, z } = cabinet.position
+  const inCabinetSpace = (parts: PartV2[], position: Position) => parts.map((part) =>
+    translateBounds(translateBounds(getFinishedPartBounds(part), position), { x: -x, y: -y, z: -z }))
   const worldObstacles = project.units.filter((unit) => unit.id !== cabinet.id)
     .flatMap((unit) => inCabinetSpace(unit.parts, unit.position))
   const looseObstacles = inCabinetSpace(project.looseParts, { x: 0, y: 0, z: 0 })
   const obstacles = [...partBounds, ...worldObstacles, ...looseObstacles].filter((bounds) =>
-    bounds.max.x > min.x && bounds.min.x < max.x && bounds.max.z > min.z && bounds.min.z < max.z
+    signedOverlap(shelfBounds, bounds, 'x') > 0 && signedOverlap(shelfBounds, bounds, 'z') > 0
     && bounds.max.y > cursor && bounds.min.y < limit,
   ).sort((a, b) => a.min.y - b.min.y)
 
@@ -118,7 +159,7 @@ export function findCabinetShelfCenter(
     const gap = end - cursor
     if (gap >= shelf.dimensions.height && gap > largestGap) {
       largestGap = gap
-      center = cursor + gap / 2
+      center = cursor / 2 + end / 2
     }
   }
 

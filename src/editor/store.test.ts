@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createCabinetTemplate } from '../domain/templates/cabinet'
+import { analyzePlacement } from '../geometry/relations'
 import { parseProjectV2, serializeProject } from '../persistence/projectFile'
+import { createCustomTemplateSnapshot } from '../templates/customTemplates'
 import { useEditorStore } from './store'
 
 describe('editor store edge cases', () => {
@@ -22,7 +24,7 @@ describe('editor store edge cases', () => {
     useEditorStore.getState().loadCabinet()
     const [cabinet] = useEditorStore.getState().project.units
     useEditorStore.getState().selectPart(cabinet.parts.find((part) => part.role === 'left')!.id, cabinet.id)
-    useEditorStore.getState().updateSelected({ dimensions: { width: 18, height: 864, depth: 10 } })
+    useEditorStore.getState().updateSelected({ localPosition: { x: -391, y: 450, z: 500 } })
     expect(() => useEditorStore.getState().addShelf()).not.toThrow()
     expect(useEditorStore.getState().error).toMatch(/полиц/i)
   })
@@ -58,6 +60,7 @@ describe('editor store edge cases', () => {
       localPosition: { x: 1200, y: 113, z: -600 },
       dimensions: { width: 100, height: 10, depth: 100 },
     })
+    store.selectUnit(cabinet.id)
     const before = useEditorStore.getState().project
 
     store.addShelf()
@@ -92,6 +95,7 @@ describe('editor store edge cases', () => {
       localPosition: { x: 1200, y: 113, z: -600 },
       dimensions: { width: 100, height: 20, depth: 100 },
     })
+    store.selectUnit(cabinet.id)
     const token = store.beginPreview()
     store.moveUnit(cabinet.id, { x: 1220, y: 50, z: -600 }, token)
     const before = useEditorStore.getState()
@@ -136,6 +140,106 @@ describe('editor store edge cases', () => {
     expect(added.role).toBe('shelf-2')
     expect(added.localPosition.y - 9).toBeGreaterThanOrEqual(36)
     expect(added.localPosition.y + 9).toBeLessThanOrEqual(162)
+  })
+
+  it('adds one shelf to the selected custom snapshot using its finished opening', () => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet')
+    const [source] = useEditorStore.getState().project.units
+    const edited = structuredClone(source)
+    const left = edited.parts.find(({ role }) => role === 'left')!
+    const right = edited.parts.find(({ role }) => role === 'right')!
+    left.localPosition = { x: -370, y: 450, z: 10 }
+    left.dimensions = { width: 30, height: 864, depth: 400 }
+    left.edgeBanding = { sides: ['minV'], thickness: 15, includedInFinishedSize: false }
+    right.localPosition = { x: 390, y: 450, z: -20 }
+    right.dimensions = { width: 26, height: 864, depth: 360 }
+    const template = createCustomTemplateSnapshot('Майстерня', edited)
+    store.addCustomTemplate(template)
+    const before = useEditorStore.getState()
+    const custom = before.project.units[1]
+
+    store.addShelf()
+
+    const after = useEditorStore.getState()
+    const [original, changed] = after.project.units
+    expect(original).toBe(source)
+    expect(changed.parts.slice(0, -1)).toEqual(custom.parts)
+    expect(changed.params).toBe(custom.params)
+    const shelf = changed.parts.at(-1)!
+    // The shallower shelf clears the plinth, so the lower slot begins at the bottom panel.
+    expect(shelf).toMatchObject({
+      role: 'shelf-2', kind: 'shelf', thicknessAxis: 'y',
+      localPosition: { x: 11, y: 234, z: -16 }, dimensions: { width: 732, height: 30, depth: 352 },
+    })
+    expect(after.selection).toEqual({ type: 'part', unitId: custom.id, partId: shelf.id })
+    expect(analyzePlacement(after.project, after.selection).some(({ relation }) => relation.kind === 'interference')).toBe(false)
+    expect(after.history.undoStack).toHaveLength(before.history.undoStack.length + 1)
+    store.undo()
+    expect(useEditorStore.getState().project).toBe(before.project)
+    expect(useEditorStore.getState().selection).toEqual(before.selection)
+    store.redo()
+    expect(useEditorStore.getState().project).toBe(after.project)
+    expect(useEditorStore.getState().selection).toEqual(after.selection)
+    store.addCustomTemplate(template)
+    expect(useEditorStore.getState().project.units[2].parts).toHaveLength(custom.parts.length)
+  })
+
+  it('adds a shelf through a selected child in a custom-only project', () => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet')
+    const [source] = useEditorStore.getState().project.units
+    const template = createCustomTemplateSnapshot('Майстерня', source)
+    store.newProject()
+    store.addCustomTemplate(template)
+    const [custom] = useEditorStore.getState().project.units
+    store.selectPart(custom.parts[0].id, custom.id)
+
+    store.addShelf()
+
+    const after = useEditorStore.getState()
+    expect(after.project.units[0].parts).toHaveLength(8)
+    expect(after.selection?.unitId).toBe(custom.id)
+    expect(after.error).toBeNull()
+  })
+
+  it.each(['unit', 'loose part'] as const)('preserves the project when the selected %s cannot host a shelf', (selected) => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet')
+    const [source] = useEditorStore.getState().project.units
+    if (selected === 'unit') {
+      store.addCustomTemplate(createCustomTemplateSnapshot('Майстерня', {
+        ...source, parts: source.parts.filter(({ role }) => role !== 'right'),
+      }))
+    } else store.addBoard()
+    const before = useEditorStore.getState()
+
+    store.addShelf()
+
+    const after = useEditorStore.getState()
+    expect(after.project).toBe(before.project)
+    expect(after.selection).toBe(before.selection)
+    expect(after.history).toBe(before.history)
+    expect(after.documentRevision).toBe(before.documentRevision)
+    expect(after.error).toMatch(selected === 'unit' ? /Майстерня.*боковин/i : /окрем.*детал/i)
+  })
+
+  it('uses the latest built-in cabinet when the selection is empty', () => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet')
+    store.addUnit('cabinet')
+    const [first, latest] = useEditorStore.getState().project.units
+    store.addCustomTemplate(createCustomTemplateSnapshot('Майстерня', first))
+    store.selectUnit(null)
+    const [, , custom] = useEditorStore.getState().project.units
+
+    store.addShelf()
+
+    const after = useEditorStore.getState()
+    expect(after.project.units[0]).toBe(first)
+    expect(after.project.units[1].parts).toHaveLength(8)
+    expect(after.project.units[2]).toBe(custom)
+    expect(after.selection?.unitId).toBe(latest.id)
   })
 
   it('keeps imported intersections while finding space for an added shelf', () => {

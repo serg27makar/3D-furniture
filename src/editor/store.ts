@@ -1,18 +1,17 @@
 import { create } from 'zustand'
 import { hasValidFinishedPartBounds, hasValidUnitPartBounds, validateEdgeBandingDimensions } from '../domain/edgeBanding'
 import { isPartV2, migrateProject } from '../domain/migrateProject'
-import { findCabinetShelfCenter, type CabinetParams } from '../domain/templates/cabinet'
+import { createCabinetShelf, type CabinetParams } from '../domain/templates/cabinet'
 import { movePart, moveUnit, resizePartFace, resizeUnit, resizeUnitFace, type PartFace, type PartSelection } from '../domain/transforms'
 import type { FurnitureProject, FurnitureProjectV2, FurnitureUnit, PartV2, Position, Selection } from '../domain/types'
 import { addUnit, duplicateUnit, projectEntityIds, removeUnit, reserveId } from '../domain/units'
-import { isFinitePosition, validateDimensions } from '../domain/validation'
 import { findSafeCorrection, type CorrectionResult } from '../geometry/autoCorrect'
 import { analyzePlacement } from '../geometry/relations'
 import type { FaceCandidate } from '../geometry/snapping'
 import { instantiateCustomTemplate } from '../templates/customTemplates'
 import type { CustomTemplate, CustomTemplateRepository } from '../templates/CustomTemplateRepository'
 import { createIndexedDbRepository } from '../templates/indexedDbRepository'
-import { createBoard, defaultMaterial, materials } from './factories'
+import { createBoard, materials } from './factories'
 import { emptyHistory, recordChange, redo, undo, type DocumentSnapshot, type History } from './history'
 
 export type PreviewToken = symbol
@@ -331,41 +330,22 @@ export const useEditorStore = create<EditorState>((set, get) => {
       }
     }, 'Не вдалося додати дошку'),
     addShelf: () => perform(({ project, selection }) => {
-      const cabinets = project.units.filter((unit) => unit.templateId === 'cabinet')
-      const cabinet = cabinets.find((unit) => unit.id === selection?.unitId) ?? cabinets.at(-1)
-      const left = cabinet?.parts.find((part) => part.role === 'left')
-      const right = cabinet?.parts.find((part) => part.role === 'right')
-      if (!cabinet || !left || !right) throw new Error('Спочатку створіть тумбочку з боковинами')
-      const shelves = cabinet.parts.filter((part) => part.kind === 'shelf')
-      const thickness = left.material.thickness
-      const nextNumber = shelves.reduce((last, part) => Math.max(last, Number(part.role.match(/^shelf-(\d+)$/)?.[1] ?? 0)), 0) + 1
-      const role = `shelf-${nextNumber}`
-      const id = reserveId(projectEntityIds(project), `${cabinet.id}-${role}`)
-      const part: PartV2 = {
-        id, role,
-        name: `Полиця ${nextNumber}`,
-        kind: 'shelf',
-        localPosition: {
-          x: (right.localPosition.x + left.localPosition.x) / 2,
-          y: 0,
-          z: left.localPosition.z + thickness / 2,
-        },
-        dimensions: {
-          width: Math.abs(right.localPosition.x - left.localPosition.x) - thickness,
-          height: thickness,
-          depth: left.dimensions.depth - thickness,
-        },
-        thicknessAxis: 'y',
-        material: { ...defaultMaterial, thickness },
-        edgeBanding: { sides: [], thickness: 1, includedInFinishedSize: false },
+      if (selection && selection.unitId === undefined) {
+        throw new Error('Зараз вибрано окрему деталь. Для полиці виберіть меблеву одиницю або її деталь')
       }
-      const y = findCabinetShelfCenter(project, cabinet, part, left, right)
-      if (y === undefined || !validateDimensions(part.dimensions).ok || !isFinitePosition({ ...part.localPosition, y })) {
-        throw new Error('Недостатньо місця для додавання полиці')
-      }
-      part.localPosition.y = y
+      // The most recently added built-in cabinet is the default only with an empty selection.
+      const cabinet = selection
+        ? project.units.find(({ id }) => id === selection.unitId)
+        : project.units.filter(({ templateId }) => templateId === 'cabinet').at(-1)
+      if (!cabinet) throw new Error('Для полиці виберіть меблі з боковинами або створіть тумбочку')
+      const nextNumber = cabinet.parts.reduce((last, part) => {
+        const number = Number(part.role.match(/^shelf-(\d+)$/)?.[1])
+        return Number.isSafeInteger(number) ? Math.max(last, number) : last
+      }, 0) + 1
+      const shelf = createCabinetShelf(project, cabinet, nextNumber)
+      const id = reserveId(projectEntityIds(project), `${cabinet.id}-${shelf.role}`)
       return {
-        project: replaceParts(project, [...cabinet.parts, part], cabinet.id),
+        project: replaceParts(project, [...cabinet.parts, { ...shelf, id }], cabinet.id),
         selection: { type: 'part', unitId: cabinet.id, partId: id },
       }
     }, 'Не вдалося додати полицю'),

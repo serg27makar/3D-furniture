@@ -180,7 +180,8 @@ export function duplicateUnit(project: FurnitureProjectV2, unitId: string): Furn
   if (!source) return project
   const ids = projectEntityIds(project)
   const unit = structuredClone(source)
-  unit.id = reserveId(ids, unit.templateId)
+  const idBase = getTemplate(unit.templateId) ? unit.templateId : `unit-${crypto.randomUUID()}`
+  unit.id = reserveId(ids, idBase)
   unit.name = uniqueName(project, source.name)
   for (const part of unit.parts) part.id = reserveId(ids, `${unit.id}-${part.role}`)
   unit.position = findFreePosition(project, unit.parts, source.position)

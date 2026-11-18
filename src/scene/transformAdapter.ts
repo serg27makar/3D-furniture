@@ -4,7 +4,7 @@ import { getSelectedPart, useEditorStore } from '../editor/store'
 import { axes } from '../geometry/aabb'
 import { snapTransform, type FaceCandidate } from '../geometry/snapping'
 import { beginTransformPreview, sameFaceSnap } from './transformPreview'
-import { millimetersToSceneUnits, sceneUnitsToMillimeters } from './units'
+import { getSceneBox, millimetersToSceneUnits, sceneUnitsToMillimeters, toScenePosition } from './units'
 
 const moveHandles = ['X', 'Y', 'Z', 'XY', 'XZ', 'YZ', 'XYZ'] as const
 type MoveHandle = typeof moveHandles[number]
@@ -25,9 +25,8 @@ export function getMoveTarget(project: FurnitureProjectV2, selection: Selection)
   if (selection.type === 'unit') {
     if (!owner) return
     const bounds = getFinishedUnitBounds(owner.parts)
-    const origin = (axis: Axis) => millimetersToSceneUnits(owner.position[axis]
-      + (bounds ? (bounds.min[axis] + bounds.max[axis]) / 2 : 0))
-    return { selection, position: owner.position, origin: { x: origin('x'), y: origin('y'), z: origin('z') } }
+    const [x, y, z] = bounds ? getSceneBox(bounds, owner.position).center : toScenePosition(owner.position)
+    return { selection, position: owner.position, origin: { x, y, z } }
   }
 
   const part = getSelectedPart(project, selection)

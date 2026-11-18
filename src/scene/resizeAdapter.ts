@@ -6,7 +6,7 @@ import { partDimensionLabel, partDimensions } from '../editor/dimensionLabels'
 import { getSelectedPart, useEditorStore } from '../editor/store'
 import { snapTransform, type FaceCandidate } from '../geometry/snapping'
 import { beginTransformPreview, sameFaceSnap } from './transformPreview'
-import { sceneUnitsToMillimeters, toScenePosition } from './units'
+import { getSceneBox, millimetersToSceneUnits, sceneUnitsToMillimeters } from './units'
 
 const axes = ['x', 'y', 'z'] as const
 
@@ -23,22 +23,20 @@ export function getResizeCage(project: FurnitureProjectV2, selection: Selection)
   const bounds = selection.type === 'unit' ? getFinishedUnitBounds(owner?.parts ?? []) : part && getFinishedPartBounds(part)
   if (!bounds) return
 
-  const midpoint = (axis: typeof axes[number]) => (bounds.min[axis] + bounds.max[axis]) / 2
-  const span = (axis: typeof axes[number]) => bounds.max[axis] - bounds.min[axis]
-  const origin = owner?.position ?? { x: 0, y: 0, z: 0 }
-  const center = { x: midpoint('x') + origin.x, y: midpoint('y') + origin.y, z: midpoint('z') + origin.z }
+  const { center, size } = getSceneBox(bounds, owner?.position)
   const unitTemplate = owner && getTemplate(owner.templateId, owner.templateVersion)
-  const handles: ResizeFace[] = axes.flatMap((axis) => {
+  const handles: ResizeFace[] = axes.flatMap((axis, index) => {
     const tooltip = part?.thicknessAxis === axis
       ? `Товщина змінюється у властивостях у полі «${partDimensionLabel(axis, part.thicknessAxis)}»`
       : selection.type === 'unit' && (!unitTemplate || !Number.isFinite(owner?.params[partDimensions[axis].key]))
         ? 'Розмір цієї одиниці не змінюється' : undefined
-    return (['min', 'max'] as const).map((side) => ({
-      axis, side, tooltip, disabled: tooltip !== undefined,
-      position: toScenePosition({ ...center, [axis]: bounds[side][axis] + origin[axis] }),
-    }))
+    return (['min', 'max'] as const).map((side) => {
+      const position = [...center] as typeof center
+      position[index] = millimetersToSceneUnits(bounds[side][axis] + (owner?.position[axis] ?? 0))
+      return { axis, side, tooltip, disabled: tooltip !== undefined, position }
+    })
   })
-  return { selection, center: toScenePosition(center), size: toScenePosition({ x: span('x'), y: span('y'), z: span('z') }), handles }
+  return { selection, center, size, handles }
 }
 
 export type ResizeTarget = NonNullable<ReturnType<typeof getResizeCage>>

@@ -10,6 +10,46 @@ async function downloadProject(page: Page) {
   return { path, project: JSON.parse(await readFile(path, 'utf8')) as FurnitureProjectV2 }
 }
 
+test('adds a shelf to the selected custom cabinet beside a built-in cabinet', async ({ page }) => {
+  await page.goto('/')
+  const tree = page.getByRole('region', { name: 'Об’єкти проєкту' })
+  await page.getByRole('button', { name: 'Створити тумбочку' }).click()
+  await page.getByRole('button', { name: 'Зберегти як шаблон' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Зберегти шаблон' })
+  await dialog.getByRole('textbox').fill('Майстерня')
+  await dialog.getByRole('button', { name: 'Зберегти шаблон' }).click()
+  const addTemplate = page.getByRole('button', { name: 'Додати шаблон «Майстерня»' })
+  await addTemplate.click()
+  const custom = tree.getByRole('button', { name: 'Майстерня', exact: true })
+  await expect(custom).toHaveAttribute('aria-pressed', 'true')
+  const before = (await downloadProject(page)).project
+
+  const addShelf = page.getByRole('button', { name: 'Додати полицю' })
+  await addShelf.click()
+  const after = (await downloadProject(page)).project
+  expect(after.units[0]).toEqual(before.units[0])
+  expect(after.units[1].parts.slice(0, -1)).toEqual(before.units[1].parts)
+  expect(after.units[1].parts.at(-1)).toMatchObject({ name: 'Полиця 2', role: 'shelf-2' })
+  const newShelf = custom.locator('../..').getByRole('button', { name: 'Полиця 2', exact: true })
+  await expect(newShelf).toHaveAttribute('aria-pressed', 'true')
+
+  await page.getByRole('button', { name: 'Скасувати', exact: true }).click()
+  await expect(custom).toHaveAttribute('aria-pressed', 'true')
+  expect((await downloadProject(page)).project).toEqual(before)
+  await page.getByRole('button', { name: 'Повторити', exact: true }).click()
+  await expect(newShelf).toHaveAttribute('aria-pressed', 'true')
+  expect((await downloadProject(page)).project).toEqual(after)
+
+  await page.reload()
+  await addTemplate.click()
+  await expect(custom).toHaveAttribute('aria-pressed', 'true')
+  expect((await downloadProject(page)).project.units[0].parts).toEqual(before.units[1].parts.map(
+    (part) => ({ ...part, id: expect.any(String) }),
+  ))
+  await addShelf.click()
+  await expect(newShelf).toHaveAttribute('aria-pressed', 'true')
+})
+
 test('reuses an edited template after reload and opens its independent project units after deleting the template', async ({ page }) => {
   await page.goto('/')
   const tree = page.getByRole('region', { name: 'Об’єкти проєкту' })

@@ -46,4 +46,25 @@ describe('custom template editor commands', () => {
     expect(useEditorStore.getState().project).toBe(after.project)
     expect(useEditorStore.getState().selection).toEqual(after.selection)
   })
+
+  it('allocates independent duplicate entity IDs for the same catalog template across projects', () => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet')
+    const [source] = useEditorStore.getState().project.units
+    const template = createCustomTemplateSnapshot('Комод', source)
+    const duplicateInNewProject = () => {
+      store.newProject()
+      store.addCustomTemplate(template)
+      const [instance] = useEditorStore.getState().project.units
+      store.duplicateUnit(instance.id)
+      const [, duplicate] = useEditorStore.getState().project.units
+      expect(duplicate.templateId).toBe(template.id)
+      return [duplicate.id, ...duplicate.parts.map(({ id }) => id)]
+    }
+
+    const firstIds = duplicateInNewProject()
+    const secondIds = duplicateInNewProject()
+
+    expect(new Set([template.id, ...firstIds, ...secondIds]).size).toBe(1 + firstIds.length + secondIds.length)
+  })
 })
