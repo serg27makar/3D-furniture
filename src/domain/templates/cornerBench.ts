@@ -1,7 +1,9 @@
 import { defaultMaterial } from '../../editor/factories'
-import { getFinishedPartBounds, hasValidUnitPartBounds } from '../edgeBanding'
-import type { Axis, FurnitureUnit, Material, PartV2 } from '../types'
-import { hasFiniteOrderedBounds, validateDimensions } from '../validation'
+import { axes, roundoff, signedOverlap } from '../../geometry/aabb'
+import { calculateFinishedSize, getFinishedPartBounds, validateEdgeBandingDimensions } from '../edgeBanding'
+import { isPartV2 } from '../migrateProject'
+import type { Axis, Dimensions, FurnitureUnit, Material, PartV2 } from '../types'
+import { hasFiniteOrderedBounds, translateBounds } from '../validation'
 
 export const cornerBenchName = 'Кутова лавка'
 export const cornerBenchDefaultParams = Object.freeze({
@@ -19,7 +21,28 @@ export const cornerBenchDefaultParams = Object.freeze({
 
 const wood = Object.freeze({ ...defaultMaterial })
 const fabric = { id: 'fabric-light', name: 'Світла тканина', color: '#c9b9aa' }
+const invalidBounds = 'Габарити кутової лавки поза допустимим діапазоном'
 type CornerBenchPart = Omit<PartV2, 'id'>
+type PartBounds = ReturnType<typeof getFinishedPartBounds>
+
+function matchesCoordinate(resolved: number, intended: number): boolean {
+  // Allow tiny rounding differences in millimeter coordinates without using the magnitude of a distant face.
+  const error = Math.abs(resolved - intended)
+  return Number.isFinite(error) && error <= Math.max(1e-9, roundoff(intended))
+}
+
+function matchesFaces(resolved: PartBounds, intended: PartBounds): boolean {
+  return axes.every((axis) => matchesCoordinate(resolved.min[axis], intended.min[axis])
+    && matchesCoordinate(resolved.max[axis], intended.max[axis]))
+}
+
+function hasRepresentableSpans(bounds: PartBounds, { width, height, depth }: Dimensions): boolean {
+  const sizes = { x: width, y: height, z: depth }
+  return hasFiniteOrderedBounds(bounds) && axes.every((axis) => {
+    const span = bounds.max[axis] - bounds.min[axis]
+    return span > 0 && matchesCoordinate(span, sizes[axis])
+  })
+}
 
 export function generateCornerBenchParts(params: Readonly<Record<string, number>>): CornerBenchPart[] {
   if (Object.keys(cornerBenchDefaultParams).some((key) => !Number.isFinite(params[key]))
@@ -37,13 +60,20 @@ export function generateCornerBenchParts(params: Readonly<Record<string, number>
     material: Omit<Material, 'thickness'> = wood,
   ): CornerBenchPart {
     const size = { x: width, y: height, z: partDepth }
-    return {
+    const min = { x: x - rightLength / 2, y, z: z - leftLength / 2 }
+    const max = { x: min.x + width, y: y + height, z: min.z + partDepth }
+    const result: CornerBenchPart = {
       role, name, kind, thicknessAxis,
-      localPosition: { x: x - rightLength / 2 + width / 2, y: y + height / 2, z: z - leftLength / 2 + partDepth / 2 },
+      localPosition: { x: min.x + width / 2, y: y + height / 2, z: min.z + partDepth / 2 },
       dimensions: { width, height, depth: partDepth },
       material: { ...material, thickness: size[thicknessAxis] },
       edgeBanding: { sides: [], thickness: 1, includedInFinishedSize: false },
     }
+    const resolved = getFinishedPartBounds(result)
+    if (!hasRepresentableSpans(resolved, result.dimensions) || !matchesFaces(resolved, { min, max })) {
+      throw new Error(invalidBounds)
+    }
+    return result
   }
 
   const seatBottom = seatHeight - cushion
@@ -113,12 +143,22 @@ export function generateCornerBenchParts(params: Readonly<Record<string, number>
     part('plinth-left', 'Лівий цоколь', 'panel', 'x',
       [plinthFace - panel, 0, plinthFace], [panel, legClearance, leftLength - plinthFace]),
   ]
-  for (const part of parts) {
-    const bounds = getFinishedPartBounds(part)
-    const { min, max } = bounds
-    if (!validateDimensions(part.dimensions).ok || !hasFiniteOrderedBounds(bounds)
-      || min.x === max.x || min.y === max.y || min.z === max.z) {
-      throw new Error('Габарити кутової лавки поза допустимим діапазоном')
+  const bounds = parts.map((part) => {
+    const { min, max } = getFinishedPartBounds(part)
+    const center = part.localPosition
+    // A face near zero still inherits roundoff from its center and half-size.
+    return {
+      min, max,
+      uncertainty: {
+        x: roundoff(center.x, min.x, max.x),
+        y: roundoff(center.y, min.y, max.y),
+        z: roundoff(center.z, min.z, max.z),
+      },
+    }
+  })
+  for (const [index, first] of bounds.entries()) {
+    for (const second of bounds.slice(index + 1)) {
+      if (axes.every((axis) => signedOverlap(first, second, axis) > 0)) throw new Error(invalidBounds)
     }
   }
   return parts
@@ -134,16 +174,35 @@ export function resizeCornerBench(unit: FurnitureUnit, params: Record<string, nu
   const parts = unit.parts.map((part) => {
     const stock = generatedByRole.get(part.role)
     if (!stock) return part
+
+    let previousThickness = unit.params.panelThickness
+    if (stock.material.id === fabric.id) {
+      previousThickness = stock.thicknessAxis === 'y' ? unit.params.cushionThickness : unit.params.backThickness
+    }
     return {
       ...part,
       localPosition: stock.localPosition,
       dimensions: stock.dimensions,
       thicknessAxis: stock.thicknessAxis,
-      material: { ...part.material, thickness: stock.material.thickness },
+      material: part.material.thickness === previousThickness
+        ? { ...part.material, thickness: stock.material.thickness }
+        : part.material,
     }
   })
-  if (!hasValidUnitPartBounds({ parts, position: unit.position })) {
-    throw new Error('Габарити кутової лавки поза допустимим діапазоном')
+  const { position } = unit
+  const inverse = { x: -position.x, y: -position.y, z: -position.z }
+  for (const part of parts) {
+    if (!isPartV2(part)) {
+      const banding = validateEdgeBandingDimensions(part)
+      if (!banding.ok) throw new Error(banding.message)
+      throw new Error('Зміна габаритів залишає некоректні розміри деталі')
+    }
+    const localBounds = getFinishedPartBounds(part)
+    const positioned = translateBounds(localBounds, position)
+    if (!hasRepresentableSpans(positioned, calculateFinishedSize(part))
+      || !matchesFaces(translateBounds(positioned, inverse), localBounds)) {
+      throw new Error(invalidBounds)
+    }
   }
   return { parts, params: { ...params } }
 }

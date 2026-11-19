@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { signedOverlap } from '../../geometry/aabb'
 import { getFinishedPartBounds } from '../edgeBanding'
 import type { FurnitureUnit, PartV2 } from '../types'
+import { resizeUnit } from '../units'
 import { cornerBenchDefaultParams, generateCornerBenchParts, resizeCornerBench, validateCornerBenchParams } from './cornerBench'
 
 const axes = ['x', 'y', 'z'] as const
@@ -112,6 +114,58 @@ describe('corner bench parameter validation', () => {
       }
     }
   })
+
+  it('rejects tall backs whose resolved lower faces lose the seat height', () => {
+    const params = { ...cornerBenchDefaultParams, totalHeight: 1e19 }
+    expect(() => generateCornerBenchParts(params)).toThrow(/поза допустимим діапазоном/i)
+  })
+
+  it('allows decimal dimensions whose junction rounds to near-zero contact', () => {
+    const params = {
+      ...cornerBenchDefaultParams, leftLength: 1182.341, rightLength: 1182.24, depth: 591,
+      seatHeight: 500.439, totalHeight: 950.762, plinthRecess: 330.198,
+      panelThickness: 16.593, cushionThickness: 80.883, backThickness: 80.58,
+    }
+    const parts = generateCornerBenchParts(params)
+    const corner = parts.find(({ role }) => role === 'seat-cushion-corner')!
+    const right = parts.find(({ role }) => role === 'seat-cushion-right')!
+    expect(getFinishedPartBounds(corner).max.x).toBeCloseTo(-0.12, 10)
+    expect(getFinishedPartBounds(right).min.x).toBeCloseTo(-0.12, 10)
+  })
+
+  it('keeps the seat and back interfaces for seeded large finite dimensions', () => {
+    let seed = 8723
+    const sample = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      return seed / 2 ** 32
+    }
+    for (let index = 0; index < 24; index += 1) {
+      const scale = 2 ** Math.floor(32 + 900 * sample())
+      const variation = sample()
+      const unscaled = {
+        ...cornerBenchDefaultParams, seatHeight: 500 + variation, totalHeight: 950 + variation,
+        rightLength: 1400 + variation, backThickness: 80 - variation,
+      }
+      const params = Object.fromEntries(Object.entries(unscaled)
+        .map(([key, value]) => [key, value * scale]))
+      const parts = generateCornerBenchParts(params)
+      const bounds = parts.map(getFinishedPartBounds)
+      for (const [partIndex, a] of bounds.entries()) {
+        expect(axes.every((axis) => Number.isFinite(a.min[axis]) && Number.isFinite(a.max[axis])
+          && a.min[axis] < a.max[axis])).toBe(true)
+        if (parts[partIndex].role.startsWith('seat-cushion-')) expect(a.max.y / scale).toBe(unscaled.seatHeight)
+        if (parts[partIndex].kind === 'back') {
+          expect(a.min.y / scale).toBe(unscaled.seatHeight)
+          expect(a.max.y / scale).toBe(unscaled.totalHeight)
+        }
+        for (const b of bounds.slice(partIndex + 1)) {
+          expect(axes.every((axis) => signedOverlap(a, b, axis) > 0)).toBe(false)
+        }
+      }
+      const distorted = { ...params, totalHeight: params.seatHeight * 2 ** (60 + Math.floor(15 * sample())) }
+      expect(() => generateCornerBenchParts(distorted)).toThrow(/поза допустимим діапазоном/i)
+    }
+  })
 })
 
 function createBench(): FurnitureUnit {
@@ -170,8 +224,52 @@ describe('resizeCornerBench', () => {
   it('rejects an otherwise finite resize that overflows at the unit position', () => {
     const unit = createBench()
     unit.position.y = 1e308
-    const params = { ...unit.params, totalHeight: 1e308 }
+    const params = Object.fromEntries(Object.entries(unit.params).map(([key, value]) => [key, value * 2 ** 1013]))
     expect(() => validateCornerBenchParams(params)).not.toThrow()
     expect(() => resizeCornerBench(unit, params)).toThrow(/поза допустимим діапазоном/i)
+  })
+
+  it.each([2 ** 54, 1e20])('rejects positioned parts that lose their span when translated to X=%s', (x) => {
+    const unit = createBench()
+    unit.position.x = x
+    expect(() => resizeCornerBench(unit, { ...unit.params, rightLength: 1500 })).toThrow(/поза допустимим діапазоном/i)
+  })
+
+  it('keeps personalized material thickness through wing and nominal thickness changes', () => {
+    const unit = createBench()
+    const personalized = { id: 'custom-fabric', name: 'Щільна тканина', color: '#224466', thickness: 92 }
+    unit.parts.find(({ role }) => role === 'seat-cushion-right')!.material = personalized
+
+    const wing = resizeCornerBench(unit, { ...unit.params, rightLength: 1500 })
+    expect(wing.parts.find(({ role }) => role === 'seat-cushion-right')).toMatchObject({
+      material: personalized, dimensions: { width: 1000, height: 80 },
+    })
+
+    const thicker = resizeCornerBench(unit, { ...unit.params, cushionThickness: 90, backThickness: 85, panelThickness: 20 })
+    expect(thicker.parts.find(({ role }) => role === 'seat-cushion-right')).toMatchObject({
+      material: personalized, dimensions: { height: 90 },
+    })
+    expect(thicker.parts.find(({ role }) => role === 'seat-cushion-left')).toMatchObject({
+      material: { thickness: 90 }, dimensions: { height: 90 },
+    })
+    expect(thicker.parts.find(({ role }) => role === 'back-cushion-left')).toMatchObject({
+      material: { thickness: 85 }, dimensions: { width: 85 },
+    })
+    expect(thicker.parts.find(({ role }) => role === 'seat-base-left')).toMatchObject({
+      material: { thickness: 20 }, dimensions: { height: 20 },
+    })
+  })
+
+  it('rejects a shrink that leaves no raw width underneath retained banding', () => {
+    const unit = createBench()
+    unit.parts.find(({ role }) => role === 'seat-cushion-right')!.edgeBanding = {
+      sides: ['minU'], thickness: 40, includedInFinishedSize: true,
+    }
+    const before = structuredClone(unit)
+    const project = { version: 2 as const, name: 'Лавка', units: [unit], looseParts: [] }
+    const shrink = { rightLength: 537 }
+    expect(() => resizeCornerBench(unit, { ...unit.params, ...shrink })).toThrow(/зменште товщину кромки/i)
+    expect(() => resizeUnit(project, unit.id, shrink)).toThrow(/зменште товщину кромки/i)
+    expect(unit).toEqual(before)
   })
 })
