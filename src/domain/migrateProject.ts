@@ -56,6 +56,7 @@ export function isPartV2(value: unknown): value is PartV2 {
   const part = value as PartV2
   const { role, localPosition, thicknessAxis, edgeBanding } = part
   return isNonBlank(role) && isFinitePosition(localPosition) && axes.includes(thicknessAxis)
+    && (part.materialThicknessOverride === undefined || part.materialThicknessOverride === true)
     && isRecord(edgeBanding) && isArrayOf(edgeBanding.sides, isEdgeBandingSide)
     && new Set(edgeBanding.sides).size === edgeBanding.sides.length
     && typeof edgeBanding.thickness === 'number' && typeof edgeBanding.includedInFinishedSize === 'boolean'

@@ -48,6 +48,7 @@ export interface PartV2 extends Omit<Part, 'position'> {
   localPosition: Position
   thicknessAxis: Axis
   edgeBanding: EdgeBanding
+  materialThicknessOverride?: true
 }
 
 export interface FurnitureUnit {

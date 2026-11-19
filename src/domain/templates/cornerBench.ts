@@ -1,8 +1,8 @@
 import { defaultMaterial } from '../../editor/factories'
-import { axes, roundoff, signedOverlap } from '../../geometry/aabb'
+import { axes } from '../../geometry/aabb'
 import { calculateFinishedSize, getFinishedPartBounds, validateEdgeBandingDimensions } from '../edgeBanding'
 import { isPartV2 } from '../migrateProject'
-import type { Axis, Dimensions, FurnitureUnit, Material, PartV2 } from '../types'
+import type { Axis, Dimensions, FurnitureUnit, Material, PartV2, Position } from '../types'
 import { hasFiniteOrderedBounds, translateBounds } from '../validation'
 
 export const cornerBenchName = 'Кутова лавка'
@@ -25,22 +25,31 @@ const invalidBounds = 'Габарити кутової лавки поза до�
 type CornerBenchPart = Omit<PartV2, 'id'>
 type PartBounds = ReturnType<typeof getFinishedPartBounds>
 
-function matchesCoordinate(resolved: number, intended: number): boolean {
-  // Allow tiny rounding differences in millimeter coordinates without using the magnitude of a distant face.
-  const error = Math.abs(resolved - intended)
-  return Number.isFinite(error) && error <= Math.max(1e-9, roundoff(intended))
+function axisSizes({ width, height, depth }: Dimensions): Position {
+  return { x: width, y: height, z: depth }
 }
 
-function matchesFaces(resolved: PartBounds, intended: PartBounds): boolean {
-  return axes.every((axis) => matchesCoordinate(resolved.min[axis], intended.min[axis])
-    && matchesCoordinate(resolved.max[axis], intended.max[axis]))
+function boundsScale({ min, max }: PartBounds, axis: Axis): number {
+  return Math.max(Math.abs(min[axis]), Math.abs(max[axis]))
 }
 
-function hasRepresentableSpans(bounds: PartBounds, { width, height, depth }: Dimensions): boolean {
-  const sizes = { x: width, y: height, z: depth }
+function roundoffLimit(feature: number, ...magnitudes: number[]): number {
+  // Budget for the face arithmetic while retaining at least half the significand of the affected feature.
+  return Math.min(8 * Number.EPSILON * Math.max(...magnitudes), Math.sqrt(Number.EPSILON) * feature)
+}
+
+function matchesFaces(resolved: PartBounds, intended: PartBounds, features: Position, offset?: Position): boolean {
+  return axes.every((axis) => {
+    const tolerance = roundoffLimit(features[axis], boundsScale(resolved, axis), boundsScale(intended, axis), Math.abs(offset?.[axis] ?? 0))
+    return Math.abs(resolved.min[axis] - intended.min[axis]) <= tolerance
+      && Math.abs(resolved.max[axis] - intended.max[axis]) <= tolerance
+  })
+}
+
+function hasRepresentableSpans(bounds: PartBounds, sizes: Position): boolean {
   return hasFiniteOrderedBounds(bounds) && axes.every((axis) => {
     const span = bounds.max[axis] - bounds.min[axis]
-    return span > 0 && matchesCoordinate(span, sizes[axis])
+    return span > 0 && Math.abs(span - sizes[axis]) <= roundoffLimit(sizes[axis], sizes[axis], boundsScale(bounds, axis))
   })
 }
 
@@ -58,7 +67,7 @@ export function generateCornerBenchParts(params: Readonly<Record<string, number>
     role: string, name: string, kind: PartV2['kind'], thicknessAxis: Axis,
     [x, y, z]: [number, number, number], [width, height, partDepth]: [number, number, number],
     material: Omit<Material, 'thickness'> = wood,
-  ): CornerBenchPart {
+  ) {
     const size = { x: width, y: height, z: partDepth }
     const min = { x: x - rightLength / 2, y, z: z - leftLength / 2 }
     const max = { x: min.x + width, y: y + height, z: min.z + partDepth }
@@ -69,11 +78,7 @@ export function generateCornerBenchParts(params: Readonly<Record<string, number>
       material: { ...material, thickness: size[thicknessAxis] },
       edgeBanding: { sides: [], thickness: 1, includedInFinishedSize: false },
     }
-    const resolved = getFinishedPartBounds(result)
-    if (!hasRepresentableSpans(resolved, result.dimensions) || !matchesFaces(resolved, { min, max })) {
-      throw new Error(invalidBounds)
-    }
-    return result
+    return { part: result, size, intended: { min, max }, resolved: getFinishedPartBounds(result) }
   }
 
   const seatBottom = seatHeight - cushion
@@ -143,25 +148,23 @@ export function generateCornerBenchParts(params: Readonly<Record<string, number>
     part('plinth-left', 'Лівий цоколь', 'panel', 'x',
       [plinthFace - panel, 0, plinthFace], [panel, legClearance, leftLength - plinthFace]),
   ]
-  const bounds = parts.map((part) => {
-    const { min, max } = getFinishedPartBounds(part)
-    const center = part.localPosition
-    // A face near zero still inherits roundoff from its center and half-size.
-    return {
-      min, max,
-      uncertainty: {
-        x: roundoff(center.x, min.x, max.x),
-        y: roundoff(center.y, min.y, max.y),
-        z: roundoff(center.z, min.z, max.z),
-      },
-    }
-  })
-  for (const [index, first] of bounds.entries()) {
-    for (const second of bounds.slice(index + 1)) {
-      if (axes.every((axis) => signedOverlap(first, second, axis) > 0)) throw new Error(invalidBounds)
+  // A shared face can be set by a much thinner piece than the one whose bounds we are reconstructing.
+  const features = {
+    x: Math.min(...parts.map(({ size }) => size.x)),
+    y: Math.min(...parts.map(({ size }) => size.y)),
+    z: Math.min(...parts.map(({ size }) => size.z)),
+  }
+  for (const [index, { intended, size, resolved: first }] of parts.entries()) {
+    if (!hasRepresentableSpans(first, size) || !matchesFaces(first, intended, features)) throw new Error(invalidBounds)
+    for (const { resolved: second } of parts.slice(index + 1)) {
+      const intersects = axes.every((axis) => {
+        const overlap = Math.min(first.max[axis], second.max[axis]) - Math.max(first.min[axis], second.min[axis])
+        return overlap > roundoffLimit(features[axis], boundsScale(first, axis), boundsScale(second, axis))
+      })
+      if (intersects) throw new Error(invalidBounds)
     }
   }
-  return parts
+  return parts.map(({ part }) => part)
 }
 
 export function validateCornerBenchParams(params: Readonly<Record<string, number>>): void {
@@ -171,7 +174,7 @@ export function validateCornerBenchParams(params: Readonly<Record<string, number
 export function resizeCornerBench(unit: FurnitureUnit, params: Record<string, number>): Pick<FurnitureUnit, 'parts' | 'params'> {
   const generatedByRole = new Map(generateCornerBenchParts(params).map((part) => [part.role, part]))
   // Iterate over the current instance so a deleted stock role stays deleted.
-  const parts = unit.parts.map((part) => {
+  const parts = unit.parts.map((part): PartV2 => {
     const stock = generatedByRole.get(part.role)
     if (!stock) return part
 
@@ -179,14 +182,15 @@ export function resizeCornerBench(unit: FurnitureUnit, params: Record<string, nu
     if (stock.material.id === fabric.id) {
       previousThickness = stock.thicknessAxis === 'y' ? unit.params.cushionThickness : unit.params.backThickness
     }
+    // Older projects saved the material alone. Record a detectable override before changing the nominal thickness.
+    const override = part.materialThicknessOverride || part.material.id !== stock.material.id
+      || part.material.thickness !== previousThickness
     return {
       ...part,
       localPosition: stock.localPosition,
       dimensions: stock.dimensions,
       thicknessAxis: stock.thicknessAxis,
-      material: part.material.thickness === previousThickness
-        ? { ...part.material, thickness: stock.material.thickness }
-        : part.material,
+      ...(override ? { materialThicknessOverride: true } : { material: { ...part.material, thickness: stock.material.thickness } }),
     }
   })
   const { position } = unit
@@ -199,8 +203,9 @@ export function resizeCornerBench(unit: FurnitureUnit, params: Record<string, nu
     }
     const localBounds = getFinishedPartBounds(part)
     const positioned = translateBounds(localBounds, position)
-    if (!hasRepresentableSpans(positioned, calculateFinishedSize(part))
-      || !matchesFaces(translateBounds(positioned, inverse), localBounds)) {
+    const size = axisSizes(calculateFinishedSize(part))
+    if (!hasRepresentableSpans(positioned, size)
+      || !matchesFaces(translateBounds(positioned, inverse), localBounds, size, position)) {
       throw new Error(invalidBounds)
     }
   }

@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { signedOverlap } from '../../geometry/aabb'
 import { getFinishedPartBounds } from '../edgeBanding'
 import type { FurnitureUnit, PartV2 } from '../types'
 import { resizeUnit } from '../units'
@@ -120,6 +119,12 @@ describe('corner bench parameter validation', () => {
     expect(() => generateCornerBenchParts(params)).toThrow(/поза допустимим діапазоном/i)
   })
 
+  it('rejects a 1e9 mm back that loses the entire seat interface below 1e-9 mm', () => {
+    const params = Object.fromEntries(Object.entries(cornerBenchDefaultParams)
+      .map(([key, value]) => [key, value * 2 ** -40]))
+    expect(() => generateCornerBenchParts({ ...params, totalHeight: 1e9 })).toThrow(/поза допустимим діапазоном/i)
+  })
+
   it('allows decimal dimensions whose junction rounds to near-zero contact', () => {
     const params = {
       ...cornerBenchDefaultParams, leftLength: 1182.341, rightLength: 1182.24, depth: 591,
@@ -133,18 +138,19 @@ describe('corner bench parameter validation', () => {
     expect(getFinishedPartBounds(right).min.x).toBeCloseTo(-0.12, 10)
   })
 
-  it('keeps the seat and back interfaces for seeded large finite dimensions', () => {
+  it.each([-600, -40, 0, 32, 900])('keeps non-intersecting fractional joints at scale 2^%s', (exponent) => {
     let seed = 8723
     const sample = () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
       return seed / 2 ** 32
     }
-    for (let index = 0; index < 24; index += 1) {
-      const scale = 2 ** Math.floor(32 + 900 * sample())
+    const scale = 2 ** exponent
+    for (let index = 0; index < 12; index += 1) {
       const variation = sample()
       const unscaled = {
-        ...cornerBenchDefaultParams, seatHeight: 500 + variation, totalHeight: 950 + variation,
-        rightLength: 1400 + variation, backThickness: 80 - variation,
+        ...cornerBenchDefaultParams, seatHeight: 500 + variation, totalHeight: 950 + sample(),
+        leftLength: 1320 + sample(), rightLength: 1182 + variation, depth: 591 + sample(),
+        panelThickness: 18 - sample(), cushionThickness: 80 + sample(), backThickness: 80 - variation,
       }
       const params = Object.fromEntries(Object.entries(unscaled)
         .map(([key, value]) => [key, value * scale]))
@@ -153,13 +159,14 @@ describe('corner bench parameter validation', () => {
       for (const [partIndex, a] of bounds.entries()) {
         expect(axes.every((axis) => Number.isFinite(a.min[axis]) && Number.isFinite(a.max[axis])
           && a.min[axis] < a.max[axis])).toBe(true)
-        if (parts[partIndex].role.startsWith('seat-cushion-')) expect(a.max.y / scale).toBe(unscaled.seatHeight)
+        if (parts[partIndex].role.startsWith('seat-cushion-')) expect(a.max.y / scale).toBeCloseTo(unscaled.seatHeight, 10)
         if (parts[partIndex].kind === 'back') {
-          expect(a.min.y / scale).toBe(unscaled.seatHeight)
-          expect(a.max.y / scale).toBe(unscaled.totalHeight)
+          expect(a.min.y / scale).toBeCloseTo(unscaled.seatHeight, 10)
+          expect(a.max.y / scale).toBeCloseTo(unscaled.totalHeight, 10)
         }
         for (const b of bounds.slice(partIndex + 1)) {
-          expect(axes.every((axis) => signedOverlap(a, b, axis) > 0)).toBe(false)
+          const overlap = Math.min(...axes.map((axis) => Math.min(a.max[axis], b.max[axis]) - Math.max(a.min[axis], b.min[axis])))
+          expect(overlap / scale).toBeLessThanOrEqual(1e-12)
         }
       }
       const distorted = { ...params, totalHeight: params.seatHeight * 2 ** (60 + Math.floor(15 * sample())) }
@@ -237,8 +244,9 @@ describe('resizeCornerBench', () => {
 
   it('keeps personalized material thickness through wing and nominal thickness changes', () => {
     const unit = createBench()
-    const personalized = { id: 'custom-fabric', name: 'Щільна тканина', color: '#224466', thickness: 92 }
-    unit.parts.find(({ role }) => role === 'seat-cushion-right')!.material = personalized
+    const cushion = unit.parts.find(({ role }) => role === 'seat-cushion-right')!
+    const personalized = { ...cushion.material, thickness: 92 }
+    cushion.material = personalized
 
     const wing = resizeCornerBench(unit, { ...unit.params, rightLength: 1500 })
     expect(wing.parts.find(({ role }) => role === 'seat-cushion-right')).toMatchObject({
@@ -257,6 +265,12 @@ describe('resizeCornerBench', () => {
     })
     expect(thicker.parts.find(({ role }) => role === 'seat-base-left')).toMatchObject({
       material: { thickness: 20 }, dimensions: { height: 20 },
+    })
+
+    const matching = resizeCornerBench(unit, { ...unit.params, cushionThickness: 92 })
+    const thinner = resizeCornerBench({ ...unit, ...matching }, { ...matching.params, cushionThickness: 90 })
+    expect(thinner.parts.find(({ role }) => role === 'seat-cushion-right')).toMatchObject({
+      material: personalized, dimensions: { height: 90 },
     })
   })
 

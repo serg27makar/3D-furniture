@@ -54,7 +54,7 @@ interface EditorState extends DocumentSnapshot {
   addShelf: () => void
   selectUnit: (unitId: string | null) => void
   selectPart: (id: string | null, unitId?: string) => void
-  updateSelected: (patch: Partial<Omit<PartV2, 'id' | 'role'>>, token?: PreviewToken) => void
+  updateSelected: (patch: Partial<Omit<PartV2, 'id' | 'role' | 'materialThicknessOverride'>>, token?: PreviewToken) => void
   deleteSelected: () => void
   setSelectedMaterial: (materialId: string) => void
   replaceProject: (project: FurnitureProject | FurnitureProjectV2) => void
@@ -360,6 +360,9 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const current = getSelectedPart(project, selection)
       if (!current || selection?.type !== 'part') return {}
       const updated = structuredClone({ ...current, ...patch, id: current.id, role: current.role })
+      if (patch.material && project.units.some(({ id, templateId }) => id === selection.unitId && templateId === 'corner-bench')) {
+        updated.materialThicknessOverride = true
+      }
       if (!isPartV2(updated)) {
         if (patch.edgeBanding && Array.isArray(patch.edgeBanding.sides)) {
           const banding = validateEdgeBandingDimensions(updated)

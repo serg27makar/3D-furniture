@@ -8,6 +8,31 @@ import { useEditorStore } from './store'
 describe('editor store edge cases', () => {
   beforeEach(() => useEditorStore.getState().newProject())
 
+  it.each(['plywood-18', 'oak-board-18'])('keeps an explicit %s assignment at 18 mm after reopening and resizing a bench', (materialId) => {
+    const store = useEditorStore.getState()
+    store.addUnit('corner-bench')
+    const [bench] = useEditorStore.getState().project.units
+    const base = bench.parts.find(({ role }) => role === 'seat-base-right')!
+    store.selectPart(base.id, bench.id)
+    store.setSelectedMaterial(materialId)
+    const reopened = parseProjectV2(serializeProject(useEditorStore.getState().project))
+    if (!reopened.ok) throw new Error(reopened.message)
+    store.replaceProject(reopened.project)
+
+    store.resizeUnit(bench.id, { panelThickness: 20 })
+    store.resizeUnit(bench.id, { rightLength: 1500 })
+    store.resizeUnit(bench.id, { panelThickness: 22 })
+
+    const { error, project } = useEditorStore.getState()
+    expect(error).toBeNull()
+    expect(project.units[0].parts.find(({ role }) => role === 'seat-base-right')).toMatchObject({
+      dimensions: { width: 1000, height: 22 }, material: { id: materialId, thickness: 18 },
+    })
+    expect(project.units[0].parts.find(({ role }) => role === 'seat-base-left')).toMatchObject({
+      dimensions: { height: 22 }, material: { id: 'oak-board-18', thickness: 22 },
+    })
+  })
+
   it('keeps shelf IDs unique after delete and add', () => {
     const store = useEditorStore.getState()
     store.loadCabinet()
