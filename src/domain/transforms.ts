@@ -1,5 +1,6 @@
 import { getFinishedPartBounds, getFinishedUnitBounds } from './edgeBanding'
 import { isPartV2 } from './migrateProject'
+import { getTemplate } from './templates/registry'
 import type { Axis, FurnitureProjectV2, PartV2, Position, Selection } from './types'
 import { moveUnit, resizeUnit } from './units'
 import { isFinitePosition } from './validation'
@@ -104,9 +105,10 @@ export function resizeUnitFace(project: FurnitureProjectV2, unitId: string, face
     max: start.max + (side === 'max' ? delta : 0) - offset,
   }
   const tolerance = 8 * Number.EPSILON * Math.max(1, Math.abs(target.min), Math.abs(target.max))
-  const dimension = dimensionByAxis[axis]
-  const nominalSize = unit.params[dimension]
-  const resized = resizeUnit(project, unitId, { [dimension]: nominalSize + spanChange * (nominalSize / span) })
+  const param = getTemplate(unit.templateId, unit.templateVersion)?.resizeParams[axis]
+  if (!param || !Number.isFinite(unit.params[param])) throw new Error('Розмір цієї одиниці не змінюється')
+  const nominalSize = unit.params[param]
+  const resized = resizeUnit(project, unitId, { [param]: nominalSize + spanChange * (nominalSize / span) })
   const next = resized.units[index]
   if (next.params.panelThickness !== unit.params.panelThickness) {
     throw new Error('Товщина плити змінюється у властивостях')

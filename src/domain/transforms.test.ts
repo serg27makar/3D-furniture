@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getFinishedPartBounds } from './edgeBanding'
+import { getFinishedPartBounds, getFinishedUnitBounds } from './edgeBanding'
 import { movePart, moveUnit, resizePartFace, resizeUnitFace } from './transforms'
 import type { FurnitureProjectV2, PartV2 } from './types'
 import { addUnit } from './units'
@@ -120,6 +120,33 @@ describe('domain transforms', () => {
     expect(Math.min(...bounds.map((part) => part.min[axis])) + unit.position[axis]).toBe(min)
     expect(Math.max(...bounds.map((part) => part.max[axis])) + unit.position[axis]).toBe(max)
     expect(resized.units[1]).toBe(project.units[1])
+  })
+
+  it.each([
+    { axis: 'x', side: 'max', delta: 100, param: 'rightLength', size: 1500, min: -577, max: 923 },
+    { axis: 'x', side: 'min', delta: -100, param: 'rightLength', size: 1500, min: -677, max: 823 },
+    { axis: 'z', side: 'max', delta: 130, param: 'leftLength', size: 1450, min: -310, max: 1140 },
+    { axis: 'z', side: 'min', delta: -130, param: 'leftLength', size: 1450, min: -440, max: 1010 },
+    { axis: 'y', side: 'max', delta: 60, param: 'totalHeight', size: 1010, min: -40, max: 970 },
+    { axis: 'y', side: 'min', delta: -60, param: 'totalHeight', size: 1010, min: -100, max: 910 },
+  ] as const)('resizes the bench on its $axis $side face and anchors the opposite face', ({ axis, side, delta, param, size, min, max }) => {
+    const project = addUnit({ version: 2, name: 'Fixture', units: [], looseParts: [] }, 'corner-bench')
+    const positioned = moveUnit(project, project.units[0].id, { x: 123, y: -40, z: 350 })
+    const [bench] = positioned.units
+    const [resized] = resizeUnitFace(positioned, bench.id, { axis, side }, delta).units
+    const bounds = getFinishedUnitBounds(resized.parts)!
+    expect(resized.params).toEqual({ ...bench.params, [param]: size })
+    expect(bounds.min[axis] + resized.position[axis]).toBeCloseTo(min, 9)
+    expect(bounds.max[axis] + resized.position[axis]).toBeCloseTo(max, 9)
+    const dimensions = { x: 'width', y: 'height', z: 'depth' } as const
+    expect(resized.parts.map(({ id }) => id)).toEqual(bench.parts.map(({ id }) => id))
+    for (const [index, part] of resized.parts.entries()) {
+      const original = bench.parts[index]
+      const thickness = dimensions[original.thicknessAxis]
+      expect(part.thicknessAxis).toBe(original.thicknessAxis)
+      expect(part.dimensions[thickness]).toBe(original.dimensions[thickness])
+      expect(part.material.thickness).toBe(original.material.thickness)
+    }
   })
 
   it.each([

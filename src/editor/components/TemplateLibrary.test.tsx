@@ -30,6 +30,65 @@ describe('custom template library', () => {
   })
   afterEach(() => vi.unstubAllGlobals())
 
+  it('finds the built-in corner bench with its defaults and keeps cabinet creation inputs on the cabinet', async () => {
+    render(<App />)
+    await screen.findByText('Користувацьких шаблонів ще немає.')
+    const cabinetCard = screen.getByRole('button', { name: 'Створити тумбочку' })
+    const benchCard = screen.getByRole('button', { name: 'Створити кутову лавку' })
+    const cabinetWidth = screen.getByRole('spinbutton', { name: 'Ширина тумбочки, мм' })
+    expect(cabinetCard).toBeVisible()
+    expect(benchCard).toHaveTextContent('Кутова лавка')
+    expect(benchCard).toHaveAccessibleDescription('1320 × 1400 × 950 мм')
+    fireEvent.change(cabinetWidth, { target: { value: '1100' } })
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '  КУТОВА   ЛАВ  ' } })
+    expect(benchCard).toBeVisible()
+    expect(cabinetCard).not.toBeVisible()
+    expect(cabinetWidth).not.toBeVisible()
+    fireEvent.click(benchCard)
+    const { project, history } = useEditorStore.getState()
+    expect(project.units).toHaveLength(1)
+    expect(project.units[0]).toMatchObject({
+      templateId: 'corner-bench',
+      params: {
+        leftLength: 1320, rightLength: 1400, depth: 500, seatHeight: 500, totalHeight: 950,
+        legClearance: 220, plinthRecess: 330, panelThickness: 18, cushionThickness: 80, backThickness: 80,
+      },
+    })
+    expect(history.undoStack).toHaveLength(1)
+  })
+
+  it('edits the bench through localized properties and keeps the last valid assembly', async () => {
+    useEditorStore.getState().addUnit('corner-bench')
+    render(<App />)
+    await screen.findByText('Користувацьких шаблонів ще немає.')
+    const labels = [
+      'Довжина лівого крила, мм', 'Довжина правого крила, мм', 'Глибина, мм', 'Висота сидіння, мм',
+      'Загальна висота, мм', 'Просвіт для ніг, мм', 'Заглиблення цоколя, мм', 'Товщина плити, мм',
+      'Товщина подушки, мм', 'Товщина спинки, мм',
+    ]
+    for (const name of labels) expect(screen.getByRole('textbox', { name })).toBeVisible()
+    const left = screen.getByRole('textbox', { name: labels[0] })
+    const seat = screen.getByRole('textbox', { name: labels[3] })
+    fireEvent.change(left, { target: { value: '1450,5' } })
+    expect(useEditorStore.getState().project.units[0].params.leftLength).toBe(1320)
+    await waitFor(() => expect(useEditorStore.getState().project.units[0].params.leftLength).toBe(1450.5))
+    fireEvent.change(seat, { target: { value: '530.25' } })
+    fireEvent.blur(seat)
+    const accepted = useEditorStore.getState()
+    expect(accepted.project.units[0].params.seatHeight).toBe(530.25)
+    fireEvent.click(screen.getByRole('button', { name: 'Скасувати' }))
+    expect(seat).toHaveValue('500')
+    fireEvent.click(screen.getByRole('button', { name: 'Повторити' }))
+    expect(seat).toHaveValue('530.25')
+
+    fireEvent.change(seat, { target: { value: '951' } })
+    fireEvent.blur(seat)
+    expect(screen.getByRole('alert')).toBeVisible()
+    expect(seat).toHaveValue('530.25')
+    expect(useEditorStore.getState().project).toBe(accepted.project)
+    expect(useEditorStore.getState().history.undoStack).toHaveLength(accepted.history.undoStack.length)
+  })
+
   it('searches both template sections by normalized name and clears without changing the project', async () => {
     const user = userEvent.setup()
     const store = useEditorStore.getState()

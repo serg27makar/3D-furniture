@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { cabinetName } from '../../domain/templates/cabinet'
-import type { FurnitureUnit } from '../../domain/types'
+import { builtInTemplates } from '../../domain/templates/registry'
+import type { Axis, FurnitureUnit } from '../../domain/types'
 import { CustomTemplateError, type CustomTemplate, type CustomTemplateRepository } from '../../templates/CustomTemplateRepository'
 import { normalizeTemplateName, validateTemplateName } from '../../templates/customTemplates'
 import { createIndexedDbRepository } from '../../templates/indexedDbRepository'
@@ -46,7 +46,15 @@ function committedProject() {
   return preview?.project ?? project
 }
 
-const builtInNameKey = normalizeTemplateName(cabinetName).nameKey
+const builtInCards = builtInTemplates.map((template) => ({
+  template,
+  nameKey: normalizeTemplateName(template.name).nameKey,
+}))
+
+const builtInPresentation: Partial<Record<string, { icon: string; action: string; axes: readonly Axis[] }>> = {
+  cabinet: { icon: 'cabinet-icon', action: 'Створити тумбочку', axes: ['x', 'y', 'z'] },
+  'corner-bench': { icon: 'corner-bench-icon', action: 'Створити кутову лавку', axes: ['z', 'x', 'y'] },
+}
 
 export function LibraryPanel({ saveRequest, saveOpener, onCloseSave, repository = defaultRepository }: LibraryPanelProps = {}) {
   const addUnit = useEditorStore((state) => state.addUnit)
@@ -130,7 +138,7 @@ export function LibraryPanel({ saveRequest, saveOpener, onCloseSave, repository 
   const templates = catalog && 'templates' in catalog ? catalog.templates : null
   const catalogError = catalog && 'error' in catalog ? catalog.error : null
   const queryKey = normalizeTemplateName(query).nameKey
-  const matchesBuiltIn = builtInNameKey.includes(queryKey)
+  const matchesBuiltIn = builtInCards.some(({ nameKey }) => nameKey.includes(queryKey))
   const visibleTemplates = templates?.filter(({ name }) => normalizeTemplateName(name).nameKey.includes(queryKey))
   const noMatches = queryKey && !matchesBuiltIn && catalog?.version === version && visibleTemplates?.length === 0
 
@@ -242,15 +250,29 @@ export function LibraryPanel({ saveRequest, saveOpener, onCloseSave, repository 
       </div>
       <div hidden={!matchesBuiltIn}>
         <h3 className="eyebrow">Вбудовані шаблони</h3>
-        <button className="asset-card" onClick={() => addUnit('cabinet', size)} aria-label="Створити тумбочку">
-          <span className="asset-icon cabinet-icon" />
-          <span><strong>{cabinetName}</strong><small>800 × 900 × 420 мм</small></span>
-        </button>
-        <div className="template-size" aria-label="Габарити тумбочки">
-          <label>Ш<input aria-label="Ширина тумбочки, мм" type="number" min="37" value={size.width} onChange={(event) => changeSize('width', event.target.value)} /></label>
-          <label>В<input aria-label="Висота тумбочки, мм" type="number" min="37" value={size.height} onChange={(event) => changeSize('height', event.target.value)} /></label>
-          <label>Г<input aria-label="Глибина тумбочки, мм" type="number" min="19" value={size.depth} onChange={(event) => changeSize('depth', event.target.value)} /></label>
-        </div>
+        {builtInCards.map(({ template, nameKey }) => {
+          const { id, name, defaultParams, resizeParams } = template
+          const isCabinet = id === 'cabinet'
+          const { icon, action, axes } = builtInPresentation[id] ?? {
+            icon: 'board-icon', action: `Додати шаблон «${name}»`, axes: ['x', 'y', 'z'] as const,
+          }
+          const dimensions = axes.map((axis) => defaultParams[resizeParams[axis]]).join(' × ')
+          const dimensionsId = `${searchId}-${id}-dimensions`
+          return (
+            <div key={id} hidden={!nameKey.includes(queryKey)}>
+              <button type="button" className="asset-card" aria-label={action} aria-describedby={dimensionsId}
+                onClick={() => addUnit(id, isCabinet ? size : defaultParams)}>
+                <span className={`asset-icon ${icon}`} aria-hidden="true" />
+                <span><strong>{name}</strong><small id={dimensionsId}>{dimensions} мм</small></span>
+              </button>
+              {isCabinet && <div className="template-size" aria-label="Габарити тумбочки">
+                <label>Ш<input aria-label="Ширина тумбочки, мм" type="number" min="37" value={size.width} onChange={(event) => changeSize('width', event.target.value)} /></label>
+                <label>В<input aria-label="Висота тумбочки, мм" type="number" min="37" value={size.height} onChange={(event) => changeSize('height', event.target.value)} /></label>
+                <label>Г<input aria-label="Глибина тумбочки, мм" type="number" min="19" value={size.depth} onChange={(event) => changeSize('depth', event.target.value)} /></label>
+              </div>}
+            </div>
+          )
+        })}
       </div>
       <section aria-labelledby={catalogId} className="template-catalog">
         <h3 id={catalogId} ref={heading} tabIndex={-1} className="eyebrow">Користувацькі шаблони</h3>

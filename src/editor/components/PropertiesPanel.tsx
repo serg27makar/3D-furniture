@@ -20,8 +20,16 @@ function PositionFields({ position, onChange }: { position: Position; onChange: 
 const unitDimensions = {
   width: 'Ширина, мм',
   height: 'Висота, мм',
+  leftLength: 'Довжина лівого крила, мм',
+  rightLength: 'Довжина правого крила, мм',
   depth: 'Глибина, мм',
+  seatHeight: 'Висота сидіння, мм',
+  totalHeight: 'Загальна висота, мм',
+  legClearance: 'Просвіт для ніг, мм',
+  plinthRecess: 'Заглиблення цоколя, мм',
   panelThickness: 'Товщина плити, мм',
+  cushionThickness: 'Товщина подушки, мм',
+  backThickness: 'Товщина спинки, мм',
 }
 
 type SaveTemplateHandler = (unit: FurnitureUnit, opener: HTMLButtonElement) => void

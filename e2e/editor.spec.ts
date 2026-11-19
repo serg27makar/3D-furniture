@@ -1,7 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 import { PerspectiveCamera, Vector3 } from 'three'
 import { readFile } from 'node:fs/promises'
+import { getFinishedPartBounds } from '../src/domain/edgeBanding'
 import type { FurnitureProjectV2 } from '../src/domain/types'
+import { addUnit } from '../src/domain/units'
 
 async function downloadProject(page: Page) {
   const pending = page.waitForEvent('download')
@@ -433,6 +435,138 @@ async function resizeViewport(page: Page) {
     await page.mouse.move(box.x + (point.x + 1) * box.width / 2, box.y + (1 - point.y) * box.height / 2, { steps })
   }
 }
+
+test('resizes both arms of a corner bench with the cage on their finished ends', async ({ page }) => {
+  await page.goto('/')
+  const fixture = addUnit({ version: 2, name: 'Перевірка кутової лавки', units: [], looseParts: [] }, 'corner-bench')
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'bench.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(fixture)),
+  })
+  const tree = page.getByRole('region', { name: 'Об’єкти проєкту' })
+  await tree.getByRole('button', { name: 'Кутова лавка', exact: true }).click()
+  await page.getByRole('button', { name: 'Розмір', exact: true }).click()
+  const point = await resizeViewport(page)
+  const right = page.getByRole('textbox', { name: 'Довжина правого крила, мм' })
+  const left = page.getByRole('textbox', { name: 'Довжина лівого крила, мм' })
+  const x = page.getByRole('textbox', { name: 'X, мм' })
+  const z = page.getByRole('textbox', { name: 'Z, мм' })
+  await expect(page.getByRole('button', { name: 'Грань +X', exact: true })).toHaveAttribute('aria-disabled', 'false')
+  await point(0.74, 0.46, -0.41)
+  await page.mouse.down()
+  await point(0.86, 0.46, -0.41)
+  await expect(right).toHaveValue('1520')
+  await page.mouse.up()
+  await expect(x).toHaveValue('60')
+
+  await expect(page.getByRole('button', { name: 'Грань +Z', exact: true })).toHaveAttribute('aria-disabled', 'false')
+  await point(-0.45, 0.46, 0.7)
+  await page.mouse.down()
+  await point(-0.45, 0.46, 0.78)
+  await expect(left).toHaveValue('1400')
+  await page.mouse.up()
+  await expect(z).toHaveValue('40')
+  expect(await resizeHistory(page)).toEqual({ undoEntries: 2, preview: false })
+})
+
+test('adds a corner bench from search and retains independent edited units through save and reuse', async ({ page }) => {
+  await page.goto('/')
+  const tree = page.getByRole('region', { name: 'Об’єкти проєкту' })
+  const catalog = page.getByRole('region', { name: 'Користувацькі шаблони' })
+  const search = page.getByRole('searchbox', { name: 'Пошук шаблонів' })
+  const card = page.getByRole('button', { name: 'Створити кутову лавку' })
+  const unit = tree.getByRole('button', { name: 'Кутова лавка', exact: true })
+  await search.fill(' КУТОВА  ЛАВКА ')
+  await expect(page.getByRole('button', { name: 'Створити тумбочку' })).toBeHidden()
+  await expect(page.getByRole('spinbutton', { name: 'Ширина тумбочки, мм' })).toBeHidden()
+  await expect(card).toHaveAccessibleDescription('1320 × 1400 × 950 мм')
+  await card.click()
+  await expect(unit).toHaveAttribute('aria-pressed', 'true')
+  const initial = (await downloadProject(page)).project
+  expect(initial.units).toHaveLength(1)
+  expect(initial.looseParts).toEqual([])
+  const [stock] = initial.units
+  expect(stock.parts.map(({ role }) => role)).toEqual([
+    'seat-base-corner', 'seat-base-right', 'seat-base-left', 'seat-cushion-corner', 'seat-cushion-right', 'seat-cushion-left',
+    'back-panel-corner-right', 'back-panel-corner-left', 'back-panel-right', 'back-panel-left',
+    'back-cushion-corner-right', 'back-cushion-corner-left', 'back-cushion-right', 'back-cushion-left',
+    'rear-right', 'rear-left', 'front-right', 'front-left', 'end-right', 'end-left',
+    'intermediate-right', 'intermediate-left', 'plinth-right', 'plinth-left',
+  ])
+  const seatBounds = stock.parts.filter(({ role }) => role.startsWith('seat-')).map(getFinishedPartBounds)
+  for (const [index, first] of seatBounds.entries()) {
+    for (const second of seatBounds.slice(index + 1)) {
+      expect((['x', 'y', 'z'] as const).every((axis) => (
+        Math.min(first.max[axis], second.max[axis]) > Math.max(first.min[axis], second.min[axis])
+      ))).toBe(false)
+    }
+  }
+
+  const setNumber = async (name: string, value: string) => {
+    const field = page.getByRole('textbox', { name, exact: true })
+    await field.fill(value)
+    await field.press('Enter')
+    await expect(field).toHaveValue(value)
+  }
+  await setNumber('Довжина лівого крила, мм', '1450')
+  await setNumber('Довжина правого крила, мм', '1540')
+  await setNumber('Висота сидіння, мм', '535')
+  await setNumber('Загальна висота, мм', '1030')
+  await page.getByRole('button', { name: 'Скасувати', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Загальна висота, мм' })).toHaveValue('950')
+  await page.getByRole('button', { name: 'Повторити', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Загальна висота, мм' })).toHaveValue('1030')
+
+  const cushion = tree.getByRole('button', { name: 'Кутова подушка сидіння', exact: true })
+  await cushion.click()
+  await page.getByRole('button', { name: 'Розмір', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Грань +Y', exact: true })).toHaveAttribute('aria-disabled', 'true')
+  await expect(page.getByRole('button', { name: 'Грань +X', exact: true })).toHaveAttribute('aria-disabled', 'false')
+  await expect(page.getByRole('combobox', { name: 'Матеріал' })).toHaveValue('fabric-light')
+  await setNumber('Висота (товщина), мм', '84.5')
+  await page.getByRole('button', { name: 'Специфікація' }).click()
+  const partsList = page.getByRole('dialog', { name: 'Специфікація деталей' })
+  await expect(partsList.getByRole('row', { name: /Кутова подушка сидіння/ })).toContainText('Світла тканина')
+  await partsList.getByRole('button', { name: 'Закрити' }).click()
+
+  await unit.click()
+  await page.getByRole('button', { name: 'Дублювати', exact: true }).click()
+  const saved = await downloadProject(page)
+  const [edited, duplicate] = saved.project.units
+  const withoutIds = (parts: typeof edited.parts) => parts.map((part) => ({ ...part, id: undefined }))
+  expect(edited.params).toMatchObject({ leftLength: 1450, rightLength: 1540, seatHeight: 535, totalHeight: 1030 })
+  expect(edited.parts.find(({ role }) => role === 'seat-cushion-corner')?.dimensions.height).toBe(84.5)
+  expect(duplicate.params).toEqual(edited.params)
+  expect(withoutIds(duplicate.parts)).toEqual(withoutIds(edited.parts))
+  expect(duplicate.position).not.toEqual(edited.position)
+
+  await page.reload()
+  await page.locator('input[type=file]').setInputFiles(saved.path)
+  await unit.click()
+  expect((await downloadProject(page)).project).toEqual(saved.project)
+  await page.getByRole('button', { name: 'Зберегти як шаблон' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Зберегти шаблон' })
+  const name = dialog.getByRole('textbox', { name: 'Назва шаблону' })
+  const save = dialog.getByRole('button', { name: 'Зберегти шаблон' })
+  await name.fill('КУТОВА ЛАВКА')
+  await save.click()
+  await expect(dialog.getByRole('alert')).toContainText('Вбудований шаблон')
+  await name.fill('Лавка для кухні')
+  await save.click()
+  await catalog.getByRole('button', { name: 'Додати шаблон «Лавка для кухні»' }).click()
+  await expect(tree.getByRole('button', { name: 'Лавка для кухні', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(card).toHaveAccessibleDescription('1320 × 1400 × 950 мм')
+  await expect(page.getByRole('button', { name: 'Дії шаблону «Кутова лавка»' })).toHaveCount(0)
+  await card.click()
+  const reused = (await downloadProject(page)).project
+  expect(reused.units.slice(0, 2)).toEqual(saved.project.units)
+  const [custom, fresh] = reused.units.slice(2)
+  expect(custom.params).toEqual(edited.params)
+  expect(withoutIds(custom.parts)).toEqual(withoutIds(edited.parts))
+  expect(fresh.params).toEqual(stock.params)
+  expect(withoutIds(fresh.parts)).toEqual(withoutIds(stock.parts))
+  const ids = reused.units.flatMap(({ id, parts }) => [id, ...parts.map((part) => part.id)])
+  expect(new Set(ids).size).toBe(ids.length)
+})
 
 function resizeHistory(page: Page) {
   return page.evaluate(async (moduleUrl) => {

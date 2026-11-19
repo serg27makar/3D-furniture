@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import { getFinishedPartBounds } from '../domain/edgeBanding'
 import { useEditorStore } from '../editor/store'
 import { analyzePlacement } from '../geometry/relations'
 import { at, board, pickPart, project } from '../test/placementFixtures'
@@ -43,6 +44,34 @@ describe('resize cage', () => {
       ['y', 'min', [0.099, 0.470, -0.051], true], ['y', 'max', [0.099, 0.488, -0.051], true],
       ['z', 'min', [0.099, 0.479, -0.252], false], ['z', 'max', [0.099, 0.479, 0.150], false],
     ])
+  })
+
+  it('keeps the corner-bench resize handles on actual finished faces of both arms', () => {
+    state().addUnit('corner-bench')
+    const [bench] = state().project.units
+    state().moveUnit(bench.id, { x: 100, y: 20, z: -60 })
+    const cage = getResizeCage(state().project, state().selection)!
+    expect(cage.handles.every(({ disabled }) => !disabled)).toBe(true)
+    expect(cage.handles.find(({ axis, side }) => axis === 'x' && side === 'max')?.position)
+      .toEqual([0.8, 0.48, -0.47])
+    expect(cage.handles.find(({ axis, side }) => axis === 'z' && side === 'max')?.position)
+      .toEqual([-0.35, 0.48, 0.6])
+  })
+
+  it('keeps the arm-end grips over solid parts when the backs are taller than the seats', () => {
+    state().addUnit('corner-bench')
+    state().resizeUnit(state().project.units[0].id, { totalHeight: 1400 })
+    const [bench] = state().project.units
+    const cage = getResizeCage(state().project, state().selection)!
+    const bounds = bench.parts.map(getFinishedPartBounds)
+    for (const handle of cage.handles) {
+      const grip = handle.position.map((coordinate) => coordinate * 1000)
+      const axes = ['x', 'y', 'z'] as const
+      expect(bounds.some((part) => axes.every((axis, index) => axis === handle.axis
+        ? Math.abs(grip[index] - part[handle.side][axis]) < 1e-6
+        : part.min[axis] <= grip[index] && grip[index] <= part.max[axis],
+      )), `${handle.side} ${handle.axis}`).toBe(true)
+    }
   })
 
   it('previews a snapped part face resize from its opposing face and records one undo entry', () => {
