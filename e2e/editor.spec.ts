@@ -436,13 +436,18 @@ async function resizeViewport(page: Page) {
   }
 }
 
-test('resizes both arms of a corner bench with the cage on their finished ends', async ({ page }) => {
+test('resizes both arms of a corner bench with the cage after editing a cushion thickness', async ({ page }) => {
   await page.goto('/')
   const fixture = addUnit({ version: 2, name: 'Перевірка кутової лавки', units: [], looseParts: [] }, 'corner-bench')
   await page.locator('input[type=file]').setInputFiles({
     name: 'bench.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(fixture)),
   })
   const tree = page.getByRole('region', { name: 'Об’єкти проєкту' })
+  const cushion = tree.getByRole('button', { name: 'Кутова подушка сидіння', exact: true })
+  await cushion.click()
+  const thickness = page.getByRole('textbox', { name: 'Висота (товщина), мм' })
+  await thickness.fill('76')
+  await thickness.press('Enter')
   await tree.getByRole('button', { name: 'Кутова лавка', exact: true }).click()
   await page.getByRole('button', { name: 'Розмір', exact: true }).click()
   const point = await resizeViewport(page)
@@ -465,7 +470,9 @@ test('resizes both arms of a corner bench with the cage on their finished ends',
   await expect(left).toHaveValue('1400')
   await page.mouse.up()
   await expect(z).toHaveValue('40')
-  expect(await resizeHistory(page)).toEqual({ undoEntries: 2, preview: false })
+  expect(await resizeHistory(page)).toEqual({ undoEntries: 3, preview: false })
+  await cushion.click()
+  await expect(thickness).toHaveValue('76')
 })
 
 test('adds a corner bench from search and retains independent edited units through save and reuse', async ({ page }) => {

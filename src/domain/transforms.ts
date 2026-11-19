@@ -1,5 +1,6 @@
 import { getFinishedPartBounds, getFinishedUnitBounds } from './edgeBanding'
 import { isPartV2 } from './migrateProject'
+import { resizeCornerBenchEnvelope } from './templates/cornerBench'
 import { getTemplate } from './templates/registry'
 import type { Axis, FurnitureProjectV2, PartV2, Position, Selection } from './types'
 import { moveUnit, resizeUnit } from './units'
@@ -97,16 +98,24 @@ export function resizeUnitFace(project: FurnitureProjectV2, unitId: string, face
   const targetSpan = span + spanChange
   if (!Number.isFinite(targetSpan) || span <= 0 || targetSpan <= 0) throw new Error('Некоректні габарити меблів')
 
+  const template = getTemplate(unit.templateId, unit.templateVersion)
+  const param = template?.resizeParams[axis]
+  if (!param || !Number.isFinite(unit.params[param])) throw new Error('Розмір цієї одиниці не змінюється')
+  const stationarySide = side === 'max' ? 'min' : 'max'
+  const anchor = start[stationarySide]
+  if (template?.id === 'corner-bench') {
+    const units = [...project.units]
+    units[index] = resizeCornerBenchEnvelope(unit, { axis, parameter: param, stationarySide, anchor, spanChange, targetSpan })
+    return { ...project, units }
+  }
+
   // Preserve the unit origin's fractional position relative to the anchored face.
-  const anchor = side === 'max' ? start.min : start.max
   const offset = -spanChange * (anchor / span)
   const target = {
     min: start.min + (side === 'min' ? delta : 0) - offset,
     max: start.max + (side === 'max' ? delta : 0) - offset,
   }
   const tolerance = 8 * Number.EPSILON * Math.max(1, Math.abs(target.min), Math.abs(target.max))
-  const param = getTemplate(unit.templateId, unit.templateVersion)?.resizeParams[axis]
-  if (!param || !Number.isFinite(unit.params[param])) throw new Error('Розмір цієї одиниці не змінюється')
   const nominalSize = unit.params[param]
   const resized = resizeUnit(project, unitId, { [param]: nominalSize + spanChange * (nominalSize / span) })
   const next = resized.units[index]

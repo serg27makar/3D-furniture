@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { analyzePlacement } from '../geometry/relations'
 import { getFinishedPartBounds, getFinishedUnitBounds } from './edgeBanding'
 import { movePart, moveUnit, resizePartFace, resizeUnitFace } from './transforms'
 import type { FurnitureProjectV2, PartV2 } from './types'
@@ -147,6 +148,74 @@ describe('domain transforms', () => {
       expect(part.dimensions[thickness]).toBe(original.dimensions[thickness])
       expect(part.material.thickness).toBe(original.material.thickness)
     }
+  })
+
+  it.each([
+    { axis: 'x', side: 'max', delta: 100, param: 'rightLength', size: 1500, min: -700, max: 800 },
+    { axis: 'x', side: 'min', delta: -100, param: 'rightLength', size: 1500, min: -800, max: 700 },
+    { axis: 'z', side: 'max', delta: 130, param: 'leftLength', size: 1450, min: -660, max: 790 },
+    { axis: 'z', side: 'min', delta: -130, param: 'leftLength', size: 1450, min: -790, max: 660 },
+    { axis: 'y', side: 'max', delta: 60, param: 'totalHeight', size: 1010, min: 0, max: 1010 },
+    { axis: 'y', side: 'min', delta: -60, param: 'totalHeight', size: 1010, min: -60, max: 950 },
+  ] as const)('anchors the $axis $side resize and retains an individually edited cushion thickness', ({ axis, side, delta, param, size, min, max }) => {
+    const project = addUnit({ version: 2, name: 'Fixture', units: [], looseParts: [] }, 'corner-bench')
+    const [bench] = project.units
+    const cushion = bench.parts.find(({ role }) => role === 'seat-cushion-corner')!
+    const edited = { ...cushion, dimensions: { ...cushion.dimensions, height: 76 } }
+    const starting = { ...project, units: [{ ...bench, parts: bench.parts.map((part) => part === cushion ? edited : part) }] }
+
+    const [resized] = resizeUnitFace(starting, bench.id, { axis, side }, delta).units
+    const bounds = getFinishedUnitBounds(resized.parts)!
+    expect(resized.params).toEqual({ ...bench.params, [param]: size })
+    expect(bounds.min[axis] + resized.position[axis]).toBeCloseTo(min, 9)
+    expect(bounds.max[axis] + resized.position[axis]).toBeCloseTo(max, 9)
+    expect(resized.parts.find(({ id }) => id === cushion.id)).toMatchObject({
+      dimensions: { height: 76 }, thicknessAxis: 'y', material: { thickness: 80 },
+    })
+  })
+
+  it('shrinks a banded bench to its dragged finished face without opening or intersecting the corner seam', () => {
+    const project = addUnit({ version: 2, name: 'Fixture', units: [], looseParts: [] }, 'corner-bench')
+    const [bench] = project.units
+    const right = bench.parts.find(({ role }) => role === 'seat-base-right')!
+    const corner = bench.parts.find(({ role }) => role === 'seat-base-corner')!
+    const banded: PartV2 = { ...right, edgeBanding: { sides: ['maxU'], thickness: 2, includedInFinishedSize: false } }
+    const starting = { ...project, units: [{ ...bench, parts: bench.parts.map((part) => part === right ? banded : part) }] }
+    const selection = { type: 'part', unitId: bench.id, partId: right.id } as const
+    const seam = (scene: FurnitureProjectV2) => analyzePlacement(scene, selection).find(
+      ({ target }) => target.selection.partId === corner.id,
+    )?.relation
+    expect(seam(starting)).toMatchObject({ kind: 'contact' })
+    const resized = resizeUnitFace(starting, bench.id, { axis: 'x', side: 'max' }, -200)
+    const [shrunken] = resized.units
+    const bounds = getFinishedUnitBounds(shrunken.parts)!
+    expect(bounds.min.x + shrunken.position.x).toBeCloseTo(-700, 9)
+    expect(bounds.max.x + shrunken.position.x).toBeCloseTo(502, 9)
+    expect(shrunken.parts.find(({ id }) => id === right.id)?.edgeBanding).toEqual(banded.edgeBanding)
+    expect(seam(resized)).toMatchObject({ kind: 'contact' })
+    for (const part of shrunken.parts) {
+      expect(analyzePlacement(resized, { ...selection, partId: part.id })
+        .filter(({ relation }) => relation.kind === 'interference')).toEqual([])
+    }
+  })
+
+  it('fits an added part on a finished outer face without disturbing its local geometry or reviving a deleted role', () => {
+    const project = addUnit({ version: 2, name: 'Fixture', units: [], looseParts: [] }, 'corner-bench')
+    const [bench] = project.units
+    const removed = bench.parts.find(({ role }) => role === 'seat-cushion-corner')!
+    const added: PartV2 = {
+      ...removed, id: 'added', role: 'custom-board', localPosition: { x: 1000, y: 380, z: 30 },
+      dimensions: { width: 100, height: 80, depth: 100 },
+    }
+    const starting = { ...project, units: [{ ...bench, parts: bench.parts.filter((part) => part !== removed).concat(added) }] }
+
+    const [resized] = resizeUnitFace(starting, bench.id, { axis: 'x', side: 'max' }, 80).units
+    const bounds = getFinishedUnitBounds(resized.parts)!
+    expect(resized.params.rightLength).toBe(1560)
+    expect(resized.parts).not.toContainEqual(expect.objectContaining({ role: removed.role }))
+    expect(resized.parts.find(({ id }) => id === added.id)).toEqual(added)
+    expect(bounds.min.x + resized.position.x).toBeCloseTo(-700, 9)
+    expect(bounds.max.x + resized.position.x).toBeCloseTo(1130, 9)
   })
 
   it.each([

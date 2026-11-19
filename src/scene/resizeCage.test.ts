@@ -74,6 +74,28 @@ describe('resize cage', () => {
     }
   })
 
+  it('keeps the last bench preview when further shrinking would cut into a custom part', () => {
+    state().addUnit('corner-bench')
+    const [bench] = state().project.units
+    const added = { ...bench.parts[0], id: 'added', role: 'custom-board',
+      localPosition: { x: 0, y: 50, z: 0 }, dimensions: { width: 1300, height: 18, depth: 100 } }
+    state().replaceProject({ ...state().project, units: [{ ...bench, parts: [...bench.parts, added] }] })
+    state().selectUnit(bench.id)
+    const cage = getResizeCage(state().project, state().selection)!
+    const drag = beginResizeDrag(cage, { axis: 'x', side: 'max' }, { enabled: true })!
+    drag.preview(0.1)
+    const last = state().project
+    expect(last.units[0].params.rightLength).toBe(1500)
+    drag.preview(-0.2)
+    expect(state().project).toBe(last)
+    drag.commit()
+    expect(state().project).toBe(last)
+    expect(last.units[0].parts.find(({ id }) => id === added.id)).toEqual(added)
+    expect(state().resizeUnitFace(bench.id, { axis: 'x', side: 'max' }, -300)).toBe(false)
+    expect(state().error).toContain('не вміщуються')
+    expect(state().project).toBe(last)
+  })
+
   it('previews a snapped part face resize from its opposing face and records one undo entry', () => {
     state().addBoard()
     const before = state().project

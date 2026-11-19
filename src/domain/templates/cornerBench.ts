@@ -1,6 +1,6 @@
 import { defaultMaterial } from '../../editor/factories'
 import { axes } from '../../geometry/aabb'
-import { calculateFinishedSize, getFinishedPartBounds, validateEdgeBandingDimensions } from '../edgeBanding'
+import { calculateFinishedSize, getFinishedPartBounds, getFinishedUnitBounds, validateEdgeBandingDimensions } from '../edgeBanding'
 import { isPartV2 } from '../migrateProject'
 import type { Axis, Dimensions, FurnitureUnit, Material, PartV2, Position } from '../types'
 import { hasFiniteOrderedBounds, translateBounds } from '../validation'
@@ -22,6 +22,8 @@ export const cornerBenchDefaultParams = Object.freeze({
 const wood = Object.freeze({ ...defaultMaterial })
 const fabric = { id: 'fabric-light', name: 'Світла тканина', color: '#c9b9aa' }
 const invalidBounds = 'Габарити кутової лавки поза допустимим діапазоном'
+const invalidEnvelope = 'Наявні деталі кутової лавки не вміщуються в задані габарити'
+const dimensionByAxis = { x: 'width', y: 'height', z: 'depth' } as const
 type CornerBenchPart = Omit<PartV2, 'id'>
 type PartBounds = ReturnType<typeof getFinishedPartBounds>
 
@@ -171,12 +173,22 @@ export function validateCornerBenchParams(params: Readonly<Record<string, number
   generateCornerBenchParts(params)
 }
 
-export function resizeCornerBench(unit: FurnitureUnit, params: Record<string, number>): Pick<FurnitureUnit, 'parts' | 'params'> {
+function regenerateParts(unit: FurnitureUnit, params: Record<string, number>, preserveThickness = false): PartV2[] {
   const generatedByRole = new Map(generateCornerBenchParts(params).map((part) => [part.role, part]))
   // Iterate over the current instance so a deleted stock role stays deleted.
-  const parts = unit.parts.map((part): PartV2 => {
+  return unit.parts.map((part): PartV2 => {
     const stock = generatedByRole.get(part.role)
     if (!stock) return part
+
+    if (preserveThickness) {
+      if (part.thicknessAxis !== stock.thicknessAxis) throw new Error('Товщина плити змінюється у властивостях')
+      const thickness = dimensionByAxis[stock.thicknessAxis]
+      return {
+        ...part,
+        localPosition: stock.localPosition,
+        dimensions: { ...stock.dimensions, [thickness]: part.dimensions[thickness] },
+      }
+    }
 
     let previousThickness = unit.params.panelThickness
     if (stock.material.id === fabric.id) {
@@ -193,7 +205,9 @@ export function resizeCornerBench(unit: FurnitureUnit, params: Record<string, nu
       ...(override ? { materialThicknessOverride: true } : { material: { ...part.material, thickness: stock.material.thickness } }),
     }
   })
-  const { position } = unit
+}
+
+function validatePositionedParts(parts: PartV2[], position: Position) {
   const inverse = { x: -position.x, y: -position.y, z: -position.z }
   for (const part of parts) {
     if (!isPartV2(part)) {
@@ -209,5 +223,105 @@ export function resizeCornerBench(unit: FurnitureUnit, params: Record<string, nu
       throw new Error(invalidBounds)
     }
   }
+}
+
+export function resizeCornerBench(unit: FurnitureUnit, params: Record<string, number>): Pick<FurnitureUnit, 'parts' | 'params'> {
+  const parts = regenerateParts(unit, params)
+  validatePositionedParts(parts, unit.position)
   return { parts, params: { ...params } }
+}
+
+interface EnvelopeResize {
+  axis: Axis
+  parameter: string
+  stationarySide: 'min' | 'max'
+  anchor: number
+  spanChange: number
+  targetSpan: number
+}
+
+function envelopeLimits(base: PartV2[], sample: PartV2[], axis: Axis, sampleStep: number, span: number) {
+  const minByRate = new Map<number, number>()
+  const maxByRate = new Map<number, number>()
+  for (const [index, part] of base.entries()) {
+    const bounds = getFinishedPartBounds(part)
+    const measured = getFinishedPartBounds(sample[index])
+    // A stock face moves by zero, a half, or a full millimeter per millimeter of the native size.
+    const rate = (side: 'min' | 'max') => Math.round(2 * ((measured[side][axis] - bounds[side][axis]) / sampleStep)) / 2
+    const lowRate = rate('min')
+    const highRate = rate('max')
+    minByRate.set(lowRate, Math.min(minByRate.get(lowRate) ?? Infinity, bounds.min[axis]))
+    maxByRate.set(highRate, Math.max(maxByRate.get(highRate) ?? -Infinity, bounds.max[axis]))
+  }
+
+  // The finished span is the largest separation between a minimum face and a maximum face.
+  // Each pair bounds the native size change. An endpoint of their common interval reaches the requested span.
+  let minChange = -Infinity
+  let maxChange = Infinity
+  for (const [lowRate, low] of minByRate) {
+    for (const [highRate, high] of maxByRate) {
+      const rate = highRate - lowRate
+      const remaining = span - (high - low)
+      if (rate > 0) maxChange = Math.min(maxChange, remaining / rate)
+      else if (rate < 0) minChange = Math.max(minChange, remaining / rate)
+      else if (remaining < -roundoffLimit(span, span, Math.abs(low), Math.abs(high))) {
+        throw new Error(invalidEnvelope)
+      }
+    }
+  }
+  if (minChange > maxChange) throw new Error(invalidEnvelope)
+  return [minChange, maxChange].filter(Number.isFinite)
+}
+
+export function resizeCornerBenchEnvelope(unit: FurnitureUnit, {
+  axis, parameter, stationarySide, anchor, spanChange, targetSpan,
+}: EnvelopeResize): FurnitureUnit {
+  const nominal = unit.params[parameter]
+  const build = (size: number) => {
+    const params = { ...unit.params, [parameter]: size }
+    const parts = regenerateParts(unit, params, true)
+    const bounds = getFinishedUnitBounds(parts)!
+    return { params, parts, bounds }
+  }
+  const fits = (bounds: PartBounds) => {
+    const span = bounds.max[axis] - bounds.min[axis]
+    return Math.abs(span - targetSpan) <= roundoffLimit(targetSpan, targetSpan, boundsScale(bounds, axis))
+  }
+  const tryBuild = (size: number) => {
+    try {
+      return build(size)
+    } catch {
+      return undefined
+    }
+  }
+  let fitted = tryBuild(nominal + spanChange)
+  if (!fitted || !fits(fitted.bounds)) {
+    const base = build(nominal)
+    const sample = tryBuild(nominal + nominal / 4) ?? tryBuild(nominal - nominal / 4) ?? fitted
+    if (!sample || sample.params[parameter] === nominal) throw new Error(invalidEnvelope)
+    const changes = envelopeLimits(base.parts, sample.parts, axis, sample.params[parameter] - nominal, targetSpan)
+      .sort((first, second) => Math.abs(first - spanChange) - Math.abs(second - spanChange))
+    fitted = undefined
+    for (const change of changes) {
+      const candidate = tryBuild(nominal + change)
+      if (!candidate || !fits(candidate.bounds)) continue
+      fitted = candidate
+      break
+    }
+    if (!fitted) throw new Error(invalidEnvelope)
+  }
+
+  // Translate the assembly as one object so fitting its outer faces preserves every stock joint.
+  const position = { ...unit.position, [axis]: unit.position[axis] + (anchor - fitted.bounds[stationarySide][axis]) }
+  const anchored = unit.position[axis] + anchor
+  const world = translateBounds(fitted.bounds, position)
+  const expectedMin = stationarySide === 'min' ? anchored : anchored - targetSpan
+  const expectedMax = stationarySide === 'max' ? anchored : anchored + targetSpan
+  const tolerance = roundoffLimit(targetSpan, targetSpan, Math.abs(anchored), boundsScale(world, axis))
+  if (!hasFiniteOrderedBounds(world) || Math.abs(world.min[axis] - expectedMin) > tolerance
+    || Math.abs(world.max[axis] - expectedMax) > tolerance) {
+    throw new Error(invalidBounds)
+  }
+  validatePositionedParts(fitted.parts, position)
+  return { ...unit, params: fitted.params, parts: fitted.parts, position }
 }
