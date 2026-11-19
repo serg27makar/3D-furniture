@@ -184,10 +184,74 @@ function supportPosition(part: PartV2, stock: CornerBenchPart, previous: Furnitu
   }
 }
 
+function alignSeatJoints(parts: Map<string, PartV2>, params: FurnitureUnit['params']): void {
+  const { seatHeight, cushionThickness, panelThickness, legClearance } = params
+  const nominalBaseBottom = seatHeight - cushionThickness - panelThickness
+  const baseBottom = (section: 'corner' | 'right' | 'left') => {
+    const cushion = parts.get(`seat-cushion-${section}`)
+    const base = parts.get(`seat-base-${section}`)
+    const cushionHeight = cushion?.dimensions.height ?? cushionThickness
+    const baseHeight = base?.dimensions.height ?? panelThickness
+    const seatBottom = seatHeight - cushionHeight
+    const bottom = seatBottom - baseHeight
+    if (bottom <= legClearance) {
+      throw new Error('Зменште товщину подушки або основи чи збільште висоту сидіння, щоб зберегти просвіт для ніг')
+    }
+    if (cushion && cushionHeight !== cushionThickness) cushion.localPosition.y = seatBottom + cushionHeight / 2
+    if (base && (cushionHeight !== cushionThickness || baseHeight !== panelThickness)) {
+      base.localPosition.y = bottom + baseHeight / 2
+    }
+    return bottom
+  }
+  const corner = baseBottom('corner')
+  const right = baseBottom('right')
+  const left = baseBottom('left')
+  // A continuous rear support reaches the lower of the two adjoining bases.
+  const supportTops = {
+    'rear-right': Math.min(corner, right), 'rear-left': Math.min(corner, left),
+    'front-right': right, 'end-right': right, 'intermediate-right': right,
+    'front-left': left, 'end-left': left, 'intermediate-left': left,
+  }
+  for (const [role, top] of Object.entries(supportTops)) {
+    const support = parts.get(role)
+    if (!support || top === nominalBaseBottom) continue
+    support.dimensions.height = top - legClearance
+    support.localPosition.y = legClearance + support.dimensions.height / 2
+  }
+}
+
+function alignBackJoints(parts: Map<string, PartV2>, params: FurnitureUnit['params']): void {
+  const { backThickness, panelThickness, depth } = params
+  const cornerRight = parts.get('back-cushion-corner-right')
+  const cornerRightPanel = parts.get('back-panel-corner-right')
+  const cornerSeamShift = cornerRight
+    ? cornerRight.dimensions.depth - backThickness + ((cornerRightPanel?.dimensions.depth ?? panelThickness) - panelThickness) / 2
+    : 0
+  for (const [section, axis] of [
+    ['corner-right', 'z'], ['corner-left', 'x'], ['right', 'z'], ['left', 'x'],
+  ] as const) {
+    const cushion = parts.get(`back-cushion-${section}`)
+    if (!cushion) continue
+    const backing = parts.get(`back-panel-${section}`)
+    const dimension = dimensionByAxis[axis]
+    const thickness = cushion.dimensions[dimension]
+    const backingShift = ((backing?.dimensions[dimension] ?? panelThickness) - panelThickness) / 2
+    if (panelThickness + backingShift + thickness >= depth) {
+      throw new Error('Зменште товщину подушки спинки або збільште глибину крила, щоб спинки вміщалися')
+    }
+    const centerShift = backingShift + (thickness - backThickness) / 2
+    if (centerShift !== 0) cushion.localPosition[axis] += centerShift
+    if (section === 'corner-left' && cornerSeamShift !== 0) {
+      cushion.dimensions.depth -= cornerSeamShift
+      cushion.localPosition.z += cornerSeamShift / 2
+    }
+  }
+}
+
 function regenerateParts(unit: FurnitureUnit, params: Record<string, number>, preserveThickness = false): PartV2[] {
   const generatedByRole = new Map(generateCornerBenchParts(params).map((part) => [part.role, part]))
   // Iterate over the current instance so a deleted stock role stays deleted.
-  return unit.parts.map((part): PartV2 => {
+  const parts = unit.parts.map((part): PartV2 => {
     const stock = generatedByRole.get(part.role)
     if (!stock) return part
 
@@ -221,6 +285,10 @@ function regenerateParts(unit: FurnitureUnit, params: Record<string, number>, pr
       ...(override ? { materialThicknessOverride: true } : { material: { ...part.material, thickness: stock.material.thickness } }),
     }
   })
+  const partsByRole = new Map(parts.map((part) => [part.role, part]))
+  alignSeatJoints(partsByRole, params)
+  alignBackJoints(partsByRole, params)
+  return parts
 }
 
 function validatePositionedParts(parts: PartV2[], position: Position) {
@@ -262,8 +330,8 @@ function envelopeLimits(base: PartV2[], sample: PartV2[], axis: Axis, sampleStep
   for (const [index, part] of base.entries()) {
     const bounds = getFinishedPartBounds(part)
     const measured = getFinishedPartBounds(sample[index])
-    // A stock face moves by zero, a half, or a full millimeter per millimeter of the native size.
-    const rate = (side: 'min' | 'max') => Math.round(2 * ((measured[side][axis] - bounds[side][axis]) / sampleStep)) / 2
+    // Individual faces move linearly, including supports positioned at any fraction of the run.
+    const rate = (side: 'min' | 'max') => (measured[side][axis] - bounds[side][axis]) / sampleStep
     const lowRate = rate('min')
     const highRate = rate('max')
     minByRate.set(lowRate, Math.min(minByRate.get(lowRate) ?? Infinity, bounds.min[axis]))
@@ -285,7 +353,7 @@ function envelopeLimits(base: PartV2[], sample: PartV2[], axis: Axis, sampleStep
       }
     }
   }
-  if (minChange > maxChange) throw new Error(invalidEnvelope)
+  // At a change of face ownership the limits can cross by roundoff. Check actual geometry at both.
   return [minChange, maxChange].filter(Number.isFinite)
 }
 
@@ -299,9 +367,10 @@ export function resizeCornerBenchEnvelope(unit: FurnitureUnit, {
     const bounds = getFinishedUnitBounds(parts)!
     return { params, parts, bounds }
   }
-  const fits = (bounds: PartBounds) => {
+  const fits = ({ bounds, params }: ReturnType<typeof build>) => {
     const span = bounds.max[axis] - bounds.min[axis]
-    return Math.abs(span - targetSpan) <= roundoffLimit(targetSpan, targetSpan, boundsScale(bounds, axis))
+    // Centering a small envelope on the full native length can lose a few of its least significant digits.
+    return Math.abs(span - targetSpan) <= roundoffLimit(targetSpan, targetSpan, boundsScale(bounds, axis), params[parameter])
   }
   const tryBuild = (size: number) => {
     try {
@@ -311,7 +380,7 @@ export function resizeCornerBenchEnvelope(unit: FurnitureUnit, {
     }
   }
   let fitted = tryBuild(nominal + spanChange)
-  if (!fitted || !fits(fitted.bounds)) {
+  if (!fitted || !fits(fitted)) {
     const base = build(nominal)
     const sample = tryBuild(nominal + nominal / 4) ?? tryBuild(nominal - nominal / 4) ?? fitted
     if (!sample || sample.params[parameter] === nominal) throw new Error(invalidEnvelope)
@@ -320,7 +389,7 @@ export function resizeCornerBenchEnvelope(unit: FurnitureUnit, {
     fitted = undefined
     for (const change of changes) {
       const candidate = tryBuild(nominal + change)
-      if (!candidate || !fits(candidate.bounds)) continue
+      if (!candidate || !fits(candidate)) continue
       fitted = candidate
       break
     }
@@ -333,7 +402,8 @@ export function resizeCornerBenchEnvelope(unit: FurnitureUnit, {
   const world = translateBounds(fitted.bounds, position)
   const expectedMin = stationarySide === 'min' ? anchored : anchored - targetSpan
   const expectedMax = stationarySide === 'max' ? anchored : anchored + targetSpan
-  const tolerance = roundoffLimit(targetSpan, targetSpan, Math.abs(anchored), boundsScale(world, axis))
+  const tolerance = roundoffLimit(targetSpan, targetSpan, Math.abs(anchored), boundsScale(world, axis),
+    boundsScale(fitted.bounds, axis), Math.abs(position[axis]), fitted.params[parameter])
   if (!hasFiniteOrderedBounds(world) || Math.abs(world.min[axis] - expectedMin) > tolerance
     || Math.abs(world.max[axis] - expectedMax) > tolerance) {
     throw new Error(invalidBounds)

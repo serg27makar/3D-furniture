@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { analyzePlacement } from '../geometry/relations'
 import { getFinishedPartBounds, getFinishedUnitBounds } from './edgeBanding'
-import { movePart, moveUnit, resizePartFace, resizeUnitFace } from './transforms'
+import { movePart, moveUnit, resizePartFace, resizeUnit, resizeUnitFace } from './transforms'
 import type { FurnitureProjectV2, PartV2 } from './types'
 import { addUnit } from './units'
 
@@ -188,6 +188,75 @@ describe('domain transforms', () => {
 
     expect(resized.parts.find(({ role }) => role === 'intermediate-right')?.localPosition).toEqual({ ...right, y: 311 })
     expect(resized.parts.find(({ role }) => role === 'intermediate-left')?.localPosition).toEqual({ ...left, y: 311 })
+  })
+
+  it.each([
+    { axis: 'x', param: 'rightLength', size: 1500, delta: 25, min: -682, max: 59, right: { x: 0 }, left: { x: -500 } },
+    { axis: 'z', param: 'leftLength', size: 1450, delta: 97.5, min: -642, max: 543.5, right: { z: -475 }, left: { z: 469.5 } },
+  ] as const)('matches numeric sizing with the cage when an intermediate support defines the $axis face', ({ axis, param, size, delta, min, max, right, left }) => {
+    const project = addUnit({ version: 2, name: 'Fixture', units: [], looseParts: [] }, 'corner-bench')
+    const [bench] = project.units
+    const rightSupport = bench.parts.find(({ role }) => role === 'intermediate-right')!
+    const leftSupport = bench.parts.find(({ role }) => role === 'intermediate-left')!
+    rightSupport.localPosition.x = 25
+    leftSupport.localPosition.z = 437
+    bench.parts = [rightSupport, leftSupport]
+
+    const [numeric] = resizeUnit(project, bench.id, { [param]: size }).units
+    const [cage] = resizeUnitFace(project, bench.id, { axis, side: 'max' }, delta).units
+    const bounds = getFinishedUnitBounds(cage.parts)!
+    expect(cage.params).toEqual(numeric.params)
+    expect(cage.parts).toEqual(numeric.parts)
+    expect(cage.parts.map(({ id }) => id)).toEqual([rightSupport.id, leftSupport.id])
+    expect(cage.parts[0].localPosition).toMatchObject(right)
+    expect(cage.parts[1].localPosition).toMatchObject(left)
+    expect(bounds.min[axis] + cage.position[axis]).toBeCloseTo(min, 10)
+    expect(bounds.max[axis] + cage.position[axis]).toBeCloseTo(max, 10)
+  })
+
+  it('fits a cage resize through an envelope face change from a support to a custom part', () => {
+    const project = addUnit({ version: 2, name: 'Fixture', units: [], looseParts: [] }, 'corner-bench')
+    const [bench] = project.units
+    const right = bench.parts.find(({ role }) => role === 'intermediate-right')!
+    const left = bench.parts.find(({ role }) => role === 'intermediate-left')!
+    const custom: PartV2 = { ...structuredClone(right), id: 'custom-part', role: 'custom-board', localPosition: { x: 11, y: 150, z: 0 } }
+    right.localPosition.x = 25
+    left.localPosition.z = 437
+    bench.parts = [right, left, custom]
+
+    const [cage] = resizeUnitFace(project, bench.id, { axis: 'x', side: 'max' }, 86).units
+    const bounds = getFinishedUnitBounds(cage.parts)!
+
+    expect(cage.params.rightLength).toBe(1600)
+    expect(cage.parts[0].localPosition.x).toBe(-25)
+    expect(cage.parts[2]).toEqual(custom)
+    expect(bounds.min.x + cage.position.x).toBe(-682)
+    expect(bounds.max.x + cage.position.x).toBe(120)
+  })
+
+  it.each([
+    { start: 5.741813480854034, atContact: 70.89963214086197 },
+    { start: 37.26783886551857, atContact: -22.568227104972323 },
+  ])('reaches the minimum span when a fractional support crosses a fixed part from X=$start', ({ start, atContact }) => {
+    const project = addUnit({ version: 2, name: 'Fixture', units: [], looseParts: [] }, 'corner-bench')
+    const [bench] = project.units
+    const support = bench.parts.find(({ role }) => role === 'intermediate-right')!
+    support.localPosition.x = start
+    const custom: PartV2 = {
+      ...structuredClone(support), id: 'custom-part', role: 'custom-panel',
+      localPosition: { ...support.localPosition, x: atContact, y: 900 },
+    }
+    bench.parts = [support, custom]
+    const initial = getFinishedUnitBounds(bench.parts)!
+    const delta = 18 - (initial.max.x - initial.min.x)
+
+    const [cage] = resizeUnitFace(project, bench.id, { axis: 'x', side: 'max' }, delta).units
+    const bounds = getFinishedUnitBounds(cage.parts)!
+
+    expect(cage.parts[0].localPosition.x).toBeCloseTo(atContact, 10)
+    expect(cage.parts[1]).toBe(custom)
+    expect(bounds.min.x + cage.position.x).toBeCloseTo(initial.min.x, 10)
+    expect(bounds.max.x + cage.position.x).toBeCloseTo(initial.min.x + 18, 10)
   })
 
   it('shrinks a banded bench to its dragged finished face without opening or intersecting the corner seam', () => {

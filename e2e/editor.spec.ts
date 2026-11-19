@@ -584,7 +584,7 @@ test('restores fabric and retains a selected corner bench part copy through resi
   await page.getByRole('button', { name: 'Створити кутову лавку' }).click()
   await cushion.click()
   const thickness = page.getByRole('textbox', { name: 'Висота (товщина), мм' })
-  await thickness.fill('76')
+  await thickness.fill('84')
   await thickness.press('Enter')
   await material.selectOption('plywood-18')
   const plywood = await downloadProject(page)
@@ -613,14 +613,17 @@ test('restores fabric and retains a selected corner bench part copy through resi
   const original = bench.parts.find(({ role }) => role === 'seat-cushion-corner')!
   const duplicate = bench.parts.at(-1)!
   expect(bench.params.seatHeight).toBe(520)
-  expect(original).toMatchObject({ dimensions: { height: 76 }, material: { id: 'fabric-light', thickness: 76 } })
+  expect(original).toMatchObject({ dimensions: { height: 84 }, material: { id: 'fabric-light', thickness: 84 } })
+  expect(getFinishedPartBounds(original)).toMatchObject({ min: { y: 436 }, max: { y: 520 } })
+  const base = bench.parts.find(({ role }) => role === 'seat-base-corner')!
+  expect(getFinishedPartBounds(base).max.y).toBe(436)
   expect(duplicate).toMatchObject({ dimensions: original.dimensions, material: original.material, role: expect.stringMatching(/^custom-/) })
   expect(duplicate.id).not.toBe(original.id)
   await page.reload()
   await page.locator('input[type=file]').setInputFiles(saved.path)
   await copy.click()
   await expect(material).toHaveValue('fabric-light')
-  await expect(thickness).toHaveValue('76')
+  await expect(thickness).toHaveValue('84')
   expect((await downloadProject(page)).project).toEqual(saved.project)
 })
 

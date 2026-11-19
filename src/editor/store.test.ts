@@ -92,6 +92,21 @@ describe('editor store edge cases', () => {
     })
   })
 
+  it('keeps the last committed project when a physical cushion cannot fit above the leg clearance', () => {
+    const store = useEditorStore.getState()
+    store.addUnit('corner-bench')
+    const [bench] = useEditorStore.getState().project.units
+    const cushion = bench.parts.find(({ role }) => role === 'seat-cushion-corner')!
+    store.selectPart(cushion.id, bench.id)
+    store.updateSelected({ dimensions: { ...cushion.dimensions, height: 280 } })
+    const before = useEditorStore.getState()
+
+    store.resizeUnit(bench.id, { seatHeight: 510 })
+
+    expect(useEditorStore.getState()).toMatchObject({ project: before.project, history: before.history })
+    expect(useEditorStore.getState().error).toMatch(/товщин.*подушк/i)
+  })
+
   it.each([2 ** 54, 1e20])('rejects a bench move to X=%s that cannot preserve its physical spans', (x) => {
     const store = useEditorStore.getState()
     store.addUnit('corner-bench')

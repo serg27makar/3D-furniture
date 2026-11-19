@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { analyzePlacement } from '../../geometry/relations'
 import { getFinishedPartBounds } from '../edgeBanding'
 import type { FurnitureUnit, PartV2 } from '../types'
 import { resizeUnit } from '../units'
@@ -184,6 +185,66 @@ function createBench(): FurnitureUnit {
 }
 
 describe('resizeCornerBench', () => {
+  it.each([
+    { section: 'corner', thickness: 84, joint: 436, support: 'rear-right' },
+    { section: 'right', thickness: 76, joint: 444, support: 'intermediate-right' },
+    { section: 'left', thickness: 92, joint: 428, support: 'intermediate-left' },
+  ])('keeps the $section seat level and flush with its base at a physical thickness of $thickness mm', ({ section, thickness, joint, support }) => {
+    const unit = createBench()
+    const cushionRole = `seat-cushion-${section}`
+    unit.parts.find(({ role }) => role === cushionRole)!.dimensions.height = thickness
+    const project = { version: 2 as const, name: 'Лавка', units: [unit], looseParts: [] }
+
+    const resized = resizeUnit(project, unit.id, { seatHeight: 520 })
+    const { parts } = resized.units[0]
+    const cushion = parts.find(({ role }) => role === cushionRole)!
+    const base = parts.find(({ role }) => role === `seat-base-${section}`)!
+    const supportPart = parts.find(({ role }) => role === support)!
+    const relations = (part: PartV2) => analyzePlacement(resized, { type: 'part', unitId: unit.id, partId: part.id })
+
+    expect(cushion.dimensions.height).toBe(thickness)
+    expect(cushion.material.thickness).toBe(80)
+    expect(getFinishedPartBounds(cushion)).toMatchObject({ min: { y: joint }, max: { y: 520 } })
+    expect(getFinishedPartBounds(base)).toMatchObject({ min: { y: joint - 18 }, max: { y: joint } })
+    expect(getFinishedPartBounds(supportPart)).toMatchObject({ min: { y: 220 }, max: { y: joint - 18 } })
+    expect(relations(cushion).find(({ target }) => target.selection.partId === base.id)?.relation)
+      .toMatchObject({ kind: 'contact', contact: { kind: 'face', axis: 'y' } })
+    expect(relations(base).find(({ target }) => target.selection.partId === supportPart.id)?.relation)
+      .toMatchObject({ kind: 'contact', contact: { kind: 'face', axis: 'y' } })
+    expect(parts.flatMap(relations).filter(({ relation }) => relation.kind === 'interference')).toEqual([])
+  })
+
+  it('joins physically edited back cushions to their backing panels and to each other', () => {
+    const unit = createBench()
+    const cases = [
+      { section: 'corner-right', axis: 'z', dimension: 'depth', thickness: 96 },
+      { section: 'corner-left', axis: 'x', dimension: 'width', thickness: 92 },
+      { section: 'right', axis: 'z', dimension: 'depth', thickness: 72 },
+      { section: 'left', axis: 'x', dimension: 'width', thickness: 76 },
+    ] as const
+    for (const { section, dimension, thickness } of cases) {
+      unit.parts.find(({ role }) => role === `back-cushion-${section}`)!.dimensions[dimension] = thickness
+    }
+    const project = { version: 2 as const, name: 'Лавка', units: [unit], looseParts: [] }
+
+    const resized = resizeUnit(project, unit.id, { seatHeight: 520, totalHeight: 980 })
+    const { parts } = resized.units[0]
+    const relations = (part: PartV2) => analyzePlacement(resized, { type: 'part', unitId: unit.id, partId: part.id })
+    for (const { section, axis, dimension, thickness } of cases) {
+      const cushion = parts.find(({ role }) => role === `back-cushion-${section}`)!
+      const backing = parts.find(({ role }) => role === `back-panel-${section}`)!
+      expect(cushion.dimensions[dimension]).toBe(thickness)
+      expect(getFinishedPartBounds(cushion)).toMatchObject({ min: { y: 520 }, max: { y: 980 } })
+      expect(relations(cushion).find(({ target }) => target.selection.partId === backing.id)?.relation)
+        .toMatchObject({ kind: 'contact', contact: { kind: 'face', axis } })
+    }
+    const right = parts.find(({ role }) => role === 'back-cushion-corner-right')!
+    const left = parts.find(({ role }) => role === 'back-cushion-corner-left')!
+    expect(relations(right).find(({ target }) => target.selection.partId === left.id)?.relation)
+      .toMatchObject({ kind: 'contact', contact: { kind: 'face', axis: 'z' } })
+    expect(parts.flatMap(relations).filter(({ relation }) => relation.kind === 'interference')).toEqual([])
+  })
+
   it('keeps both intermediate supports at their exact horizontal positions on a height-only edit', () => {
     const unit = createBench()
     unit.parts.find(({ role }) => role === 'intermediate-right')!.localPosition = { x: 25, y: 311, z: -390 }
