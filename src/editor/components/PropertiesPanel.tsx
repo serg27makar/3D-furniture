@@ -66,7 +66,7 @@ function UnitProperties({ unit, onSaveTemplate }: { unit: FurnitureUnit; onSaveT
         const current = committedUnit()
         if (current && current.position[axis] !== value) moveUnit(unit.id, { ...current.position, [axis]: value })
       }} />
-      <div className="unit-actions">
+      <div className="properties-actions">
         {onSaveTemplate && <button type="button" className="button secondary wide" onClick={(event) => {
           const current = committedUnit()
           if (current) onSaveTemplate(current, event.currentTarget)
@@ -84,6 +84,7 @@ export function PropertiesPanel({ onSaveTemplate }: { onSaveTemplate?: SaveTempl
     ? project.units.find((candidate) => candidate.id === selection.unitId)
     : undefined)
   const update = useEditorStore((state) => state.updateSelected)
+  const duplicate = useEditorStore((state) => state.duplicateSelectedPart)
   const remove = useEditorStore((state) => state.deleteSelected)
   const setMaterial = useEditorStore((state) => state.setSelectedMaterial)
   if (unit) return <UnitProperties key={unit.id} unit={unit} onSaveTemplate={onSaveTemplate} />
@@ -161,7 +162,10 @@ export function PropertiesPanel({ onSaveTemplate }: { onSaveTemplate?: SaveTempl
           </label>
         </div>
       </fieldset>
-      <button className="button danger wide" onClick={remove}>Видалити деталь</button>
+      <div className="properties-actions">
+        <button type="button" className="button secondary wide" onClick={duplicate}>Дублювати деталь</button>
+        <button type="button" className="button danger wide" onClick={remove}>Видалити деталь</button>
+      </div>
     </aside>
   )
 }

@@ -411,6 +411,24 @@ describe('IndexedDB custom template adapter', () => {
     expect(await readRawRecords(indexedDB)).toEqual(before)
   })
 
+  it('keeps a v1 custom name that predates the corner bench reservation editable', async () => {
+    const unrelated = await repository.saveSnapshot('Зразок', editedUnit())
+    const suffix = await repository.saveSnapshot('Кутова лавка 2', editedUnit())
+    const legacy = { ...unrelated, id: 'custom-original-bench', name: 'КУТОВА лавка' }
+    await insertRawRecord(indexedDB, { ...legacy, nameKey: 'кутова лавка' })
+    const before = await readRawRecords(indexedDB)
+
+    await expect(repository.list()).resolves.toEqual([unrelated, legacy, suffix])
+    expect(await readRawRecords(indexedDB)).toEqual(before)
+    await expect(repository.saveSnapshot('  кутова   ЛАВКА ', editedUnit())).rejects.toMatchObject({ code: 'built-in' })
+    await expect(repository.rename(unrelated.id, 'кутова ЛАВКА')).rejects.toMatchObject({ code: 'built-in' })
+    await expect(repository.rename(legacy.id, suffix.name, legacy.name)).rejects.toMatchObject({ code: 'duplicate-name' })
+    const newTemplate = await repository.saveSnapshot('Новий', editedUnit())
+    await expect(repository.rename(suffix.id, 'Лавка 2', suffix.name)).resolves.toEqual({ ...suffix, name: 'Лавка 2' })
+    await expect(repository.rename(legacy.id, 'Моя лавка', legacy.name)).resolves.toEqual({ ...legacy, name: 'Моя лавка' })
+    await expect(repository.list()).resolves.toEqual([unrelated, { ...suffix, name: 'Лавка 2' }, { ...legacy, name: 'Моя лавка' }, newTemplate])
+  })
+
   it('rejects a stored custom snapshot impersonating a built-in name', async () => {
     const saved = await repository.saveSnapshot('Зразок', editedUnit())
     await insertRawRecord(indexedDB, {

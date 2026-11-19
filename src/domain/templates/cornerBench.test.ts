@@ -184,6 +184,53 @@ function createBench(): FurnitureUnit {
 }
 
 describe('resizeCornerBench', () => {
+  it('keeps both intermediate supports at their exact horizontal positions on a height-only edit', () => {
+    const unit = createBench()
+    unit.parts.find(({ role }) => role === 'intermediate-right')!.localPosition = { x: 25, y: 311, z: -390 }
+    unit.parts.find(({ role }) => role === 'intermediate-left')!.localPosition = { x: -460, y: 311, z: 437 }
+
+    const { parts } = resizeCornerBench(unit, { ...unit.params, seatHeight: 520 })
+
+    expect(parts.find(({ role }) => role === 'intermediate-right')?.localPosition).toEqual({ x: 25, y: 321, z: -390 })
+    expect(parts.find(({ role }) => role === 'intermediate-left')?.localPosition).toEqual({ x: -460, y: 321, z: 437 })
+  })
+
+  it('maps each intermediate support to the same fraction of its new clear wing opening', () => {
+    const unit = createBench()
+    // The right support is 25% into its available run and the left is 75% into its.
+    unit.parts.find(({ role }) => role === 'intermediate-right')!.localPosition.x = 25
+    unit.parts.find(({ role }) => role === 'intermediate-left')!.localPosition.z = 437
+
+    const { parts } = resizeCornerBench(unit, { ...unit.params, rightLength: 1500, leftLength: 1450 })
+
+    expect(parts.find(({ role }) => role === 'intermediate-right')?.localPosition).toEqual({ x: 0, y: 311, z: -475 })
+    expect(parts.find(({ role }) => role === 'intermediate-left')?.localPosition).toEqual({ x: -500, y: 311, z: 469.5 })
+  })
+
+  it('retains seat and back physical thickness on unrelated property edits', () => {
+    const unit = createBench()
+    unit.parts.find(({ role }) => role === 'seat-cushion-right')!.dimensions.height = 76
+    unit.parts.find(({ role }) => role === 'back-cushion-right')!.dimensions.depth = 72
+
+    const { parts } = resizeCornerBench(unit, { ...unit.params, seatHeight: 520, totalHeight: 1000 })
+
+    const cushion = parts.find(({ role }) => role === 'seat-cushion-right')!
+    const back = parts.find(({ role }) => role === 'back-cushion-right')!
+    expect(cushion.dimensions).toEqual({ width: 900, height: 76, depth: 500 })
+    expect(back.dimensions).toEqual({ width: 900, height: 480, depth: 72 })
+  })
+
+  it('applies an explicit template thickness change to the corresponding upholstered parts', () => {
+    const unit = createBench()
+    unit.parts.find(({ role }) => role === 'seat-cushion-right')!.dimensions.height = 76
+    unit.parts.find(({ role }) => role === 'back-cushion-right')!.dimensions.depth = 72
+
+    const { parts } = resizeCornerBench(unit, { ...unit.params, cushionThickness: 85 })
+
+    expect(parts.find(({ role }) => role === 'seat-cushion-right')?.dimensions.height).toBe(85)
+    expect(parts.find(({ role }) => role === 'back-cushion-right')?.dimensions.depth).toBe(72)
+  })
+
   it('regenerates retained stock geometry and preserves deleted stock, custom parts, and the source unit', () => {
     const unit = createBench()
     const rightCushion = unit.parts.find(({ role }) => role === 'seat-cushion-right')!

@@ -8,6 +8,114 @@ import { useEditorStore } from './store'
 describe('editor store edge cases', () => {
   beforeEach(() => useEditorStore.getState().newProject())
 
+  it.each(['seat-cushion-corner', 'back-cushion-right', 'end-left'])(
+    'duplicates the selected bench part %s as independent custom geometry',
+    (role) => {
+      const store = useEditorStore.getState()
+      store.addUnit('corner-bench')
+      const [bench] = useEditorStore.getState().project.units
+      const sourceId = bench.parts.find((part) => part.role === role)!.id
+      store.selectPart(sourceId, bench.id)
+      store.updateSelected({ edgeBanding: { sides: ['maxU'], thickness: 2, includedInFinishedSize: true } })
+      const before = useEditorStore.getState()
+      const source = before.project.units[0].parts.find(({ id }) => id === sourceId)!
+
+      store.duplicateSelectedPart()
+      const after = useEditorStore.getState()
+      const copy = after.project.units[0].parts.at(-1)!
+      expect(copy.id).not.toBe(source.id)
+      expect(copy.role).toMatch(/^custom-/)
+      expect(copy.name).not.toBe(source.name)
+      expect(new Set(after.project.units[0].parts.map(({ role }) => role)).size).toBe(bench.parts.length + 1)
+      expect(copy).toEqual({ ...source, id: copy.id, role: copy.role, name: copy.name })
+      expect(copy.material).not.toBe(source.material)
+      expect(copy.localPosition).not.toBe(source.localPosition)
+      expect(copy.dimensions).not.toBe(source.dimensions)
+      expect(copy.edgeBanding).not.toBe(source.edgeBanding)
+      expect(copy.edgeBanding.sides).not.toBe(source.edgeBanding.sides)
+      expect(after.selection).toEqual({ type: 'part', unitId: bench.id, partId: copy.id })
+
+      store.undo()
+      expect(useEditorStore.getState()).toMatchObject({ project: before.project, selection: before.selection })
+      store.redo()
+      expect(useEditorStore.getState()).toMatchObject({ project: after.project, selection: after.selection })
+      store.resizeUnit(bench.id, { rightLength: 1500 })
+      const resized = useEditorStore.getState().project
+      expect(resized.units[0].params.rightLength).toBe(1500)
+      expect(resized.units[0].parts.find(({ id }) => id === copy.id)).toEqual(copy)
+      expect(parseProjectV2(serializeProject(resized))).toEqual({ ok: true, project: resized })
+    },
+  )
+
+  it('gives multiple copies of the same loose board unique identities and names', () => {
+    const store = useEditorStore.getState()
+    store.addBoard()
+    const [source] = useEditorStore.getState().project.looseParts
+
+    store.duplicateSelectedPart()
+    store.selectPart(source.id)
+    store.duplicateSelectedPart()
+
+    const { project, selection } = useEditorStore.getState()
+    const [original, first, second] = project.looseParts
+    expect(original).toBe(source)
+    expect(first).toEqual({ ...source, id: first.id, name: 'Дошка (копія)', role: first.role })
+    expect(second).toEqual({ ...source, id: second.id, name: 'Дошка (копія) 2', role: second.role })
+    expect(new Set(project.looseParts.map(({ id }) => id)).size).toBe(3)
+    expect(new Set(project.looseParts.map(({ role }) => role)).size).toBe(3)
+    expect(selection).toEqual({ type: 'part', partId: second.id })
+  })
+
+  it.each([
+    { role: 'seat-cushion-corner', dimension: 'height', thickness: 76 },
+    { role: 'back-cushion-left', dimension: 'width', thickness: 72 },
+  ] as const)('restores light fabric at the physical thickness of $role after reopening', ({ role, dimension, thickness }) => {
+    const store = useEditorStore.getState()
+    store.addUnit('corner-bench')
+    const [bench] = useEditorStore.getState().project.units
+    const part = bench.parts.find((part) => part.role === role)!
+    store.selectPart(part.id, bench.id)
+    store.updateSelected({ dimensions: { ...part.dimensions, [dimension]: thickness } })
+    store.setSelectedMaterial('plywood-18')
+    const saved = parseProjectV2(serializeProject(useEditorStore.getState().project))
+    if (!saved.ok) throw new Error(saved.message)
+    store.replaceProject(saved.project)
+    store.selectPart(part.id, bench.id)
+
+    store.setSelectedMaterial('fabric-light')
+
+    const { project, error } = useEditorStore.getState()
+    expect(error).toBeNull()
+    expect(project.units[0].parts.find(({ id }) => id === part.id)).toMatchObject({
+      material: { id: 'fabric-light', name: 'Світла тканина', thickness },
+      dimensions: { [dimension]: thickness },
+    })
+  })
+
+  it.each([2 ** 54, 1e20])('rejects a bench move to X=%s that cannot preserve its physical spans', (x) => {
+    const store = useEditorStore.getState()
+    store.addUnit('corner-bench')
+    const before = useEditorStore.getState()
+    const [bench] = before.project.units
+
+    expect(store.moveUnit(bench.id, { x, y: 0, z: 0 })).toBe(false)
+    expect(useEditorStore.getState()).toMatchObject({ project: before.project, history: before.history })
+    expect(useEditorStore.getState().error).toMatch(/поза допустимим діапазоном/i)
+  })
+
+  it('rejects a part position that collapses a physical span through either move entry point', () => {
+    const store = useEditorStore.getState()
+    store.addBoard()
+    const before = useEditorStore.getState()
+    const [board] = before.project.looseParts
+    const position = { ...board.localPosition, x: 1e20 }
+
+    expect(store.movePart({ type: 'part', partId: board.id }, position)).toBe(false)
+    store.updateSelected({ localPosition: position })
+    expect(useEditorStore.getState()).toMatchObject({ project: before.project, history: before.history })
+    expect(useEditorStore.getState().error).toMatch(/поза допустимим діапазоном/i)
+  })
+
   it.each(['plywood-18', 'oak-board-18'])('keeps an explicit %s assignment at 18 mm after reopening and resizing a bench', (materialId) => {
     const store = useEditorStore.getState()
     store.addUnit('corner-bench')

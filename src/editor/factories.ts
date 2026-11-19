@@ -7,10 +7,13 @@ export const defaultMaterial: Material = {
   thickness: 18,
 }
 
-export const materials: Material[] = [
+export const lightFabric = Object.freeze({ id: 'fabric-light', name: 'Світла тканина', color: '#c9b9aa' })
+
+export const materials: (Material | Omit<Material, 'thickness'>)[] = [
   defaultMaterial,
   { id: 'plywood-18', name: 'Фанера березова', color: '#d8b77b', thickness: 18 },
   { id: 'white-board-18', name: 'ДСП біла', color: '#e5e6e8', thickness: 18 },
+  lightFabric,
 ]
 
 export function createEmptyProject(name = 'Новий проєкт'): FurnitureProject {

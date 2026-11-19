@@ -174,6 +174,22 @@ describe('domain transforms', () => {
     })
   })
 
+  it.each([
+    { axis: 'x', delta: 100, right: { x: 0, z: -390 }, left: { x: -510, z: 437 } },
+    { axis: 'z', delta: 130, right: { x: 25, z: -455 }, left: { x: -460, z: 469.5 } },
+    { axis: 'y', delta: 60, right: { x: 25, z: -390 }, left: { x: -460, z: 437 } },
+  ] as const)('preserves the two intermediate support positions during $axis cage resize', ({ axis, delta, right, left }) => {
+    const project = addUnit({ version: 2, name: 'Fixture', units: [], looseParts: [] }, 'corner-bench')
+    const [bench] = project.units
+    bench.parts.find(({ role }) => role === 'intermediate-right')!.localPosition = { x: 25, y: 311, z: -390 }
+    bench.parts.find(({ role }) => role === 'intermediate-left')!.localPosition = { x: -460, y: 311, z: 437 }
+
+    const [resized] = resizeUnitFace(project, bench.id, { axis, side: 'max' }, delta).units
+
+    expect(resized.parts.find(({ role }) => role === 'intermediate-right')?.localPosition).toEqual({ ...right, y: 311 })
+    expect(resized.parts.find(({ role }) => role === 'intermediate-left')?.localPosition).toEqual({ ...left, y: 311 })
+  })
+
   it('shrinks a banded bench to its dragged finished face without opening or intersecting the corner seam', () => {
     const project = addUnit({ version: 2, name: 'Fixture', units: [], looseParts: [] }, 'corner-bench')
     const [bench] = project.units

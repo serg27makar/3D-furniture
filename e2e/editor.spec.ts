@@ -575,6 +575,55 @@ test('adds a corner bench from search and retains independent edited units throu
   expect(new Set(ids).size).toBe(ids.length)
 })
 
+test('restores fabric and retains a selected corner bench part copy through resize and save/open', async ({ page }) => {
+  await page.goto('/')
+  const tree = page.getByRole('region', { name: 'Об’єкти проєкту' })
+  const unit = tree.getByRole('button', { name: 'Кутова лавка', exact: true })
+  const cushion = tree.getByRole('button', { name: 'Кутова подушка сидіння', exact: true })
+  const material = page.getByRole('combobox', { name: 'Матеріал' })
+  await page.getByRole('button', { name: 'Створити кутову лавку' }).click()
+  await cushion.click()
+  const thickness = page.getByRole('textbox', { name: 'Висота (товщина), мм' })
+  await thickness.fill('76')
+  await thickness.press('Enter')
+  await material.selectOption('plywood-18')
+  const plywood = await downloadProject(page)
+
+  await page.reload()
+  await page.locator('input[type=file]').setInputFiles(plywood.path)
+  await cushion.click()
+  await expect(material).toHaveValue('plywood-18')
+  await expect(material.getByRole('option', { name: 'Світла тканина' })).toHaveCount(1)
+  await material.selectOption('fabric-light')
+  await page.getByRole('button', { name: 'Дублювати деталь' }).click()
+  const copy = tree.getByRole('button', { name: 'Кутова подушка сидіння (копія)', exact: true })
+  await expect(copy).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: 'Скасувати', exact: true }).click()
+  await expect(copy).toHaveCount(0)
+  await expect(cushion).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: 'Повторити', exact: true }).click()
+  await expect(copy).toHaveAttribute('aria-pressed', 'true')
+
+  await unit.click()
+  const seatHeight = page.getByRole('textbox', { name: 'Висота сидіння, мм', exact: true })
+  await seatHeight.fill('520')
+  await seatHeight.press('Enter')
+  const saved = await downloadProject(page)
+  const [bench] = saved.project.units
+  const original = bench.parts.find(({ role }) => role === 'seat-cushion-corner')!
+  const duplicate = bench.parts.at(-1)!
+  expect(bench.params.seatHeight).toBe(520)
+  expect(original).toMatchObject({ dimensions: { height: 76 }, material: { id: 'fabric-light', thickness: 76 } })
+  expect(duplicate).toMatchObject({ dimensions: original.dimensions, material: original.material, role: expect.stringMatching(/^custom-/) })
+  expect(duplicate.id).not.toBe(original.id)
+  await page.reload()
+  await page.locator('input[type=file]').setInputFiles(saved.path)
+  await copy.click()
+  await expect(material).toHaveValue('fabric-light')
+  await expect(thickness).toHaveValue('76')
+  expect((await downloadProject(page)).project).toEqual(saved.project)
+})
+
 function resizeHistory(page: Page) {
   return page.evaluate(async (moduleUrl) => {
     const { useEditorStore } = await import(moduleUrl) as typeof import('../src/editor/store')

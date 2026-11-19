@@ -478,6 +478,16 @@ describe('App', () => {
     }
   })
 
+  it('duplicates the selected part through its properties and selects the copy', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: 'Додати дошку' }))
+    await user.click(screen.getByRole('button', { name: 'Дублювати деталь' }))
+
+    const tree = within(screen.getByRole('region', { name: 'Об’єкти проєкту' }))
+    expect(tree.getByRole('button', { name: 'Дошка (копія)' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
   it('duplicates and deletes the selected unit through its properties', async () => {
     const user = userEvent.setup()
     render(<App />)

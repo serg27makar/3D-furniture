@@ -1,9 +1,9 @@
-import { defaultMaterial } from '../../editor/factories'
+import { defaultMaterial, lightFabric } from '../../editor/factories'
 import { axes } from '../../geometry/aabb'
 import { calculateFinishedSize, getFinishedPartBounds, getFinishedUnitBounds, validateEdgeBandingDimensions } from '../edgeBanding'
 import { isPartV2 } from '../migrateProject'
 import type { Axis, Dimensions, FurnitureUnit, Material, PartV2, Position } from '../types'
-import { hasFiniteOrderedBounds, translateBounds } from '../validation'
+import { hasFiniteOrderedBounds, hasRepresentableSpans, roundoffLimit, translateBounds } from '../validation'
 
 export const cornerBenchName = 'Кутова лавка'
 export const cornerBenchDefaultParams = Object.freeze({
@@ -20,7 +20,7 @@ export const cornerBenchDefaultParams = Object.freeze({
 })
 
 const wood = Object.freeze({ ...defaultMaterial })
-const fabric = { id: 'fabric-light', name: 'Світла тканина', color: '#c9b9aa' }
+const fabric = lightFabric
 const invalidBounds = 'Габарити кутової лавки поза допустимим діапазоном'
 const invalidEnvelope = 'Наявні деталі кутової лавки не вміщуються в задані габарити'
 const dimensionByAxis = { x: 'width', y: 'height', z: 'depth' } as const
@@ -35,23 +35,11 @@ function boundsScale({ min, max }: PartBounds, axis: Axis): number {
   return Math.max(Math.abs(min[axis]), Math.abs(max[axis]))
 }
 
-function roundoffLimit(feature: number, ...magnitudes: number[]): number {
-  // Budget for the face arithmetic while retaining at least half the significand of the affected feature.
-  return Math.min(8 * Number.EPSILON * Math.max(...magnitudes), Math.sqrt(Number.EPSILON) * feature)
-}
-
 function matchesFaces(resolved: PartBounds, intended: PartBounds, features: Position, offset?: Position): boolean {
   return axes.every((axis) => {
     const tolerance = roundoffLimit(features[axis], boundsScale(resolved, axis), boundsScale(intended, axis), Math.abs(offset?.[axis] ?? 0))
     return Math.abs(resolved.min[axis] - intended.min[axis]) <= tolerance
       && Math.abs(resolved.max[axis] - intended.max[axis]) <= tolerance
-  })
-}
-
-function hasRepresentableSpans(bounds: PartBounds, sizes: Position): boolean {
-  return hasFiniteOrderedBounds(bounds) && axes.every((axis) => {
-    const span = bounds.max[axis] - bounds.min[axis]
-    return span > 0 && Math.abs(span - sizes[axis]) <= roundoffLimit(sizes[axis], sizes[axis], boundsScale(bounds, axis))
   })
 }
 
@@ -173,6 +161,29 @@ export function validateCornerBenchParams(params: Readonly<Record<string, number
   generateCornerBenchParts(params)
 }
 
+function supportPosition(part: PartV2, stock: CornerBenchPart, previous: FurnitureUnit['params'], next: FurnitureUnit['params']): Position {
+  if (part.role !== 'intermediate-right' && part.role !== 'intermediate-left') return stock.localPosition
+  const right = part.role === 'intermediate-right'
+  const [along, across] = right ? ['x', 'z'] as const : ['z', 'x'] as const
+  const [length, otherLength] = right ? ['rightLength', 'leftLength'] as const : ['leftLength', 'rightLength'] as const
+  // The center can travel from the start of the arm to the end panel, allowing half its thickness at each end.
+  const oldStart = previous.depth + previous.panelThickness / 2 - previous[length] / 2
+  const newStart = next.depth + next.panelThickness / 2 - next[length] / 2
+  const oldRun = previous[length] - previous.depth - 2 * previous.panelThickness
+  const newRun = next[length] - next.depth - 2 * next.panelThickness
+  if (!Number.isFinite(oldStart) || !Number.isFinite(oldRun) || oldRun <= 0) return stock.localPosition
+  const oldAcross = (previous.depth - previous[otherLength]) / 2
+  const newAcross = (next.depth - next[otherLength]) / 2
+  const oldPosition = part.localPosition
+  return {
+    ...stock.localPosition,
+    [along]: oldStart === newStart && oldRun === newRun
+      ? oldPosition[along]
+      : newStart + ((oldPosition[along] - oldStart) / oldRun) * newRun,
+    [across]: oldAcross === newAcross ? oldPosition[across] : oldPosition[across] + (newAcross - oldAcross),
+  }
+}
+
 function regenerateParts(unit: FurnitureUnit, params: Record<string, number>, preserveThickness = false): PartV2[] {
   const generatedByRole = new Map(generateCornerBenchParts(params).map((part) => [part.role, part]))
   // Iterate over the current instance so a deleted stock role stays deleted.
@@ -180,28 +191,33 @@ function regenerateParts(unit: FurnitureUnit, params: Record<string, number>, pr
     const stock = generatedByRole.get(part.role)
     if (!stock) return part
 
-    if (preserveThickness) {
-      if (part.thicknessAxis !== stock.thicknessAxis) throw new Error('Товщина плити змінюється у властивостях')
-      const thickness = dimensionByAxis[stock.thicknessAxis]
-      return {
-        ...part,
-        localPosition: stock.localPosition,
-        dimensions: { ...stock.dimensions, [thickness]: part.dimensions[thickness] },
-      }
+    if (preserveThickness && part.thicknessAxis !== stock.thicknessAxis) {
+      throw new Error('Товщина плити змінюється у властивостях')
     }
 
-    let previousThickness = unit.params.panelThickness
-    if (stock.material.id === fabric.id) {
-      previousThickness = stock.thicknessAxis === 'y' ? unit.params.cushionThickness : unit.params.backThickness
+    const upholstered = stock.material.id === fabric.id
+    const parameter = upholstered
+      ? (stock.thicknessAxis === 'y' ? 'cushionThickness' : 'backThickness')
+      : 'panelThickness'
+    const previousThickness = unit.params[parameter]
+    const keepPhysicalThickness = preserveThickness || (upholstered && previousThickness === params[parameter]
+      && part.thicknessAxis === stock.thicknessAxis)
+    const thickness = dimensionByAxis[stock.thicknessAxis]
+    const rebuilt = {
+      ...part,
+      localPosition: supportPosition(part, stock, unit.params, params),
+      dimensions: keepPhysicalThickness
+        ? { ...stock.dimensions, [thickness]: part.dimensions[thickness] }
+        : stock.dimensions,
+      thicknessAxis: stock.thicknessAxis,
     }
+    if (preserveThickness) return rebuilt
+
     // Older projects saved the material alone. Record a detectable override before changing the nominal thickness.
     const override = part.materialThicknessOverride || part.material.id !== stock.material.id
       || part.material.thickness !== previousThickness
     return {
-      ...part,
-      localPosition: stock.localPosition,
-      dimensions: stock.dimensions,
-      thicknessAxis: stock.thicknessAxis,
+      ...rebuilt,
       ...(override ? { materialThicknessOverride: true } : { material: { ...part.material, thickness: stock.material.thickness } }),
     }
   })

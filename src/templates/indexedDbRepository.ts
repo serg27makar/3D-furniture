@@ -68,7 +68,7 @@ function validateStore(store: IDBObjectStore) {
 }
 
 function readStoredTemplate(value: unknown): { snapshot: CustomTemplate; nameKey: string } {
-  const snapshot = readCustomTemplate(value)
+  const snapshot = readCustomTemplate(value, true)
   const { nameKey } = normalizeTemplateName(snapshot.name)
   if ((value as { nameKey?: unknown }).nameKey !== nameKey) throw new CustomTemplateError('invalid-snapshot')
   return { snapshot, nameKey }

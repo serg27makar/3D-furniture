@@ -1,4 +1,5 @@
 import { isPartV2 } from '../domain/migrateProject'
+import { cornerBenchName } from '../domain/templates/cornerBench'
 import { builtInTemplates } from '../domain/templates/registry'
 import type { FurnitureProjectV2, FurnitureUnit, PartV2 } from '../domain/types'
 import { addUnitFromParts } from '../domain/units'
@@ -13,6 +14,7 @@ export function normalizeTemplateName(value: string): { name: string; nameKey: s
 }
 
 const builtInNameKeys = new Set(builtInTemplates.map(({ name }) => normalizeTemplateName(name).nameKey))
+const legacyCornerBenchNameKey = normalizeTemplateName(cornerBenchName).nameKey
 
 export function validateTemplateName(value: string): ReturnType<typeof normalizeTemplateName> {
   const normalized = normalizeTemplateName(value)
@@ -56,7 +58,7 @@ function readPart(value: unknown): TemplatePart {
   return Object.freeze(copy)
 }
 
-export function readCustomTemplate(value: unknown): CustomTemplate {
+export function readCustomTemplate(value: unknown, persisted = false): CustomTemplate {
   if (!isRecord(value) || !Number.isInteger(value.schemaVersion)) {
     throw new CustomTemplateError('invalid-snapshot')
   }
@@ -69,7 +71,11 @@ export function readCustomTemplate(value: unknown): CustomTemplate {
     throw new CustomTemplateError('invalid-snapshot')
   }
   const normalized = normalizeTemplateName(name)
-  if (normalized.name !== name || builtInNameKeys.has(normalized.nameKey)) throw new CustomTemplateError('invalid-snapshot')
+  // The v1 catalog predates the corner bench reservation, so a valid persisted custom ID may already use it.
+  const legacyName = persisted && normalized.nameKey === legacyCornerBenchNameKey
+  if (normalized.name !== name || (builtInNameKeys.has(normalized.nameKey) && !legacyName)) {
+    throw new CustomTemplateError('invalid-snapshot')
+  }
   return Object.freeze({
     schemaVersion,
     id,

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { hasValidFinishedPartBounds, hasValidUnitPartBounds, validateEdgeBandingDimensions } from '../domain/edgeBanding'
+import { hasRepresentableFinishedPartBounds, hasValidFinishedPartBounds, hasValidUnitPartBounds, validateEdgeBandingDimensions } from '../domain/edgeBanding'
 import { isPartV2, migrateProject } from '../domain/migrateProject'
 import { createCabinetShelf, type CabinetParams } from '../domain/templates/cabinet'
 import { movePart, moveUnit, resizePartFace, resizeUnit, resizeUnitFace, type PartFace, type PartSelection } from '../domain/transforms'
@@ -11,6 +11,7 @@ import type { FaceCandidate } from '../geometry/snapping'
 import { instantiateCustomTemplate } from '../templates/customTemplates'
 import type { CustomTemplate, CustomTemplateRepository } from '../templates/CustomTemplateRepository'
 import { createIndexedDbRepository } from '../templates/indexedDbRepository'
+import { partDimensions } from './dimensionLabels'
 import { createBoard, materials } from './factories'
 import { emptyHistory, recordChange, redo, undo, type DocumentSnapshot, type History } from './history'
 
@@ -44,6 +45,7 @@ interface EditorState extends DocumentSnapshot {
   saveUnitAsTemplate: (source: string | FurnitureUnit, name: string, repository?: CustomTemplateRepository) => Promise<CustomTemplate>
   removeUnit: (unitId: string) => void
   duplicateUnit: (unitId: string) => void
+  duplicateSelectedPart: () => void
   moveUnit: (unitId: string, position: Position, token?: PreviewToken, snap?: FaceCandidate) => boolean
   movePart: (selection: PartSelection, position: Position, token?: PreviewToken, snap?: FaceCandidate) => boolean
   resizePartFace: (selection: PartSelection, face: PartFace, delta: number, token?: PreviewToken, snap?: FaceCandidate) => boolean
@@ -126,11 +128,29 @@ function resetDocument(state: EditorState, project: FurnitureProjectV2): Partial
   }
 }
 
+function positionChanged(previous: Position, next: Position): boolean {
+  return previous.x !== next.x || previous.y !== next.y || previous.z !== next.z
+}
+
+function partMoved(previous: PartV2 | undefined, next: PartV2): boolean {
+  return previous?.id === next.id && positionChanged(previous.localPosition, next.localPosition)
+}
+
 function validateEditedBounds(previous: FurnitureProjectV2, project: FurnitureProjectV2): void {
-  const badLoosePart = project.looseParts.some((part, index) =>
-    part !== previous.looseParts[index] && !hasValidFinishedPartBounds(part))
-  const badUnitPart = project.units.some((unit, index) =>
-    unit !== previous.units[index] && !hasValidUnitPartBounds(unit))
+  const badLoosePart = project.looseParts.some((part, index) => {
+    const before = previous.looseParts[index]
+    return part !== before && (!hasValidFinishedPartBounds(part)
+      || (partMoved(before, part) && !hasRepresentableFinishedPartBounds(part)))
+  })
+  const badUnitPart = project.units.some((unit, index) => {
+    const before = previous.units[index]
+    if (unit === before) return false
+    if (!hasValidUnitPartBounds(unit)) return true
+    if (before?.id !== unit.id) return false
+    const ownerMoved = positionChanged(before.position, unit.position)
+    return unit.parts.some((part, partIndex) => (ownerMoved || partMoved(before.parts[partIndex], part))
+      && !hasRepresentableFinishedPartBounds(part, unit.position))
+  })
   if (badLoosePart || badUnitPart) throw new Error('Положення або габарити деталі поза допустимим діапазоном')
 }
 
@@ -292,6 +312,22 @@ export const useEditorStore = create<EditorState>((set, get) => {
       return repository.saveSnapshot(name, unit)
     },
     duplicateUnit: (unitId) => appendUnit((project) => duplicateUnit(project, unitId)),
+    duplicateSelectedPart: () => perform(({ project, selection }) => {
+      const source = getSelectedPart(project, selection)
+      if (!source || selection?.type !== 'part') return {}
+      const parts = getParts(project, selection.unitId)
+      const id = reserveId(projectEntityIds(project), crypto.randomUUID())
+      const role = reserveId(new Set(parts.map((part) => part.role)), `custom-${source.kind}`)
+      const names = new Set(parts.map((part) => part.name))
+      const base = `${source.name} (копія)`
+      let name = base
+      for (let index = 2; names.has(name); index += 1) name = `${base} ${index}`
+      const copy = { ...structuredClone(source), id, role, name }
+      return {
+        project: replaceParts(project, [...parts, copy], selection.unitId),
+        selection: { ...selection, partId: id },
+      }
+    }, 'Не вдалося дублювати деталь'),
     removeUnit: (unitId) => perform(({ project, selection }) => ({
       project: removeUnit(project, unitId),
       selection: selection?.unitId === unitId ? null : selection,
@@ -380,11 +416,13 @@ export const useEditorStore = create<EditorState>((set, get) => {
       return { project: replaceParts(project, parts, selection.unitId), selection: null }
     }, 'Не вдалося видалити вибраний об’єкт'),
     setSelectedMaterial: (materialId) => {
-      const { selection, updateSelected } = get()
-      if (selection?.type !== 'part') return
+      const { project, preview, selection, updateSelected } = get()
+      const selected = getSelectedPart(preview?.project ?? project, selection)
+      if (!selected) return
       const material = materials.find((candidate) => candidate.id === materialId)
       if (!material) return set({ error: 'Матеріал не знайдено' })
-      updateSelected({ material })
+      const thickness = 'thickness' in material ? material.thickness : selected.dimensions[partDimensions[selected.thicknessAxis].key]
+      updateSelected({ material: { ...material, thickness } })
     },
     replaceProject: (project) => set((state) => {
       try {

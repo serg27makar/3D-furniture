@@ -1,5 +1,5 @@
 import type { Axis, Dimensions, EdgeBanding, EdgeBandingSide, FurnitureUnit, PartV2, Position, ValidationResult } from './types'
-import { hasFiniteOrderedBounds, translateBounds, validateDimensions } from './validation'
+import { hasFiniteOrderedBounds, hasRepresentableSpans, translateBounds, validateDimensions } from './validation'
 
 export const edgeBandingSides = ['minU', 'maxU', 'minV', 'maxV'] as const satisfies readonly EdgeBandingSide[]
 
@@ -99,6 +99,13 @@ export function hasValidFinishedPartBounds(part: PositionedBandingPart, ownerOff
 
 export function hasValidUnitPartBounds({ position, parts }: Pick<FurnitureUnit, 'position' | 'parts'>): boolean {
   return parts.every((part) => hasValidFinishedPartBounds(part, position))
+}
+
+export function hasRepresentableFinishedPartBounds(part: PositionedBandingPart, ownerOffset?: Position): boolean {
+  const local = getFinishedPartBounds(part)
+  const { width, height, depth } = calculateFinishedSize(part)
+  const size = { x: width, y: height, z: depth }
+  return hasRepresentableSpans(local, size) && (!ownerOffset || hasRepresentableSpans(translateBounds(local, ownerOffset), size))
 }
 
 // Include banding when using the unit's physical envelope for a transform or its cage.
