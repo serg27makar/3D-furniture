@@ -3,7 +3,7 @@ import { movePart } from '../domain/transforms'
 import { addUnit } from '../domain/units'
 import { analyzePlacement } from '../geometry/relations'
 import { snapTransform } from '../geometry/snapping'
-import { at, board, pickPart, pickUnit, project } from '../test/placementFixtures'
+import { at, board, pickPart, pickUnit, project, unit } from '../test/placementFixtures'
 import * as feedback from './feedbackModel'
 
 const moving = board('moving', at(10, 25, 50), 20, 50, 100)
@@ -71,7 +71,43 @@ describe('placement feedback', () => {
     expect(feedback.getFeedbackModel([...relationsAt(25), ...relationsAt(22)])).toEqual({
       kind: 'interference', color: '#ff5e74', label: 'Перетин 3 мм',
       overlaps: [{ min: at(17, 0, 0), max: at(20, 50, 100) }],
+      pairs: [{ moving: pickPart('moving'), target: pickPart('target') }],
     })
+  })
+
+  it('computes the actual rotated intersection and rejects phantom AABB overlaps', () => {
+    const rotated = { ...board('rotated', at(0, 0, 0), 20, 20, 20), rotation: at(0, 0, 45) }
+    const inside = board('inside', at(0, 0, 0), 10, 10, 10)
+    const scene = project([rotated, inside])
+    const result = feedback.getInterferenceFeedback(analyzePlacement(scene, pickPart('rotated')))!
+    const vertices = feedback.intersectionVertices(scene, result.pairs[0])!
+    expect(vertices).toHaveLength(8)
+    expect(vertices.every((p) => Math.abs(p.x) <= 5.000001 && Math.abs(p.y) <= 5.000001)).toBe(true)
+    const phantom = board('inside', at(13, 13, 0), 2, 2, 2)
+    const miss = project([rotated, phantom])
+    expect(feedback.intersectionVertices(miss, { moving: pickPart('rotated'), target: pickPart('inside') })).toEqual([])
+  })
+
+  it('clips both rotated boxes rather than drawing their envelopes', () => {
+    const a = { ...board('a', at(0, 0, 0), 20, 20, 20), rotation: at(0, 0, 45) }
+    const b = { ...board('b', at(10, 0, 0), 20, 20, 20), rotation: at(0, 0, -45) }
+    const vertices = feedback.intersectionVertices(project([a, b]), { moving: pickPart('a'), target: pickPart('b') })!
+    expect(vertices.length).toBeGreaterThanOrEqual(4)
+    for (const p of vertices) {
+      expect(Math.abs(p.x) + Math.abs(p.y)).toBeLessThanOrEqual(10 * Math.SQRT2 + 1e-6)
+      expect(Math.abs(p.x - 10) + Math.abs(p.y)).toBeLessThanOrEqual(10 * Math.SQRT2 + 1e-6)
+    }
+  })
+
+  it('uses unit offsets and asymmetric finished edge banding', () => {
+    const rotated = { ...board('rotated', at(0, 0, 0), 20, 20, 20), rotation: at(0, 0, 45) }
+    rotated.edgeBanding.sides = ['maxU']
+    const other = board('other', at(100, 0, 0), 4, 4, 4)
+    const scene = project([other], [unit('u', at(100, 0, 0), [rotated])])
+    const result = feedback.getInterferenceFeedback(analyzePlacement(scene, pickPart('rotated', 'u')))!
+    const vertices = feedback.intersectionVertices(scene, result.pairs[0])!
+    expect(vertices).toHaveLength(8)
+    expect(vertices.every((p) => p.x >= 98 - 1e-6 && p.x <= 102 + 1e-6)).toBe(true)
   })
 
   it('uses a distinct label for a captured coplanar face', () => {

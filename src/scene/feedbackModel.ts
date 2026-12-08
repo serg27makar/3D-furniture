@@ -1,4 +1,6 @@
-import type { Position, Selection } from '../domain/types'
+import { Euler, Vector3 } from 'three'
+import { getFinishedPartBounds } from '../domain/edgeBanding'
+import type { FurnitureProjectV2, Position, Selection } from '../domain/types'
 import { axes, roundoff, type Aabb } from '../geometry/aabb'
 import type { PlacementRelation } from '../geometry/relations'
 import type { FaceCandidate } from '../geometry/snapping'
@@ -8,7 +10,8 @@ interface FeedbackLabel {
   label: string
 }
 
-export type InterferenceFeedback = FeedbackLabel & { kind: 'interference'; overlaps: Aabb[] }
+type PartPair = { moving: Extract<Selection, { type: 'part' }>; target: Extract<Selection, { type: 'part' }> }
+export type InterferenceFeedback = FeedbackLabel & { kind: 'interference'; overlaps: Aabb[]; pairs: PartPair[] }
 export type PlacementFeedback = InterferenceFeedback
   | FeedbackLabel & { kind: 'contact' | 'alignment'; area: Aabb }
   | FeedbackLabel & { kind: 'gap'; from: Position; to: Position }
@@ -64,18 +67,70 @@ function gapEndpoints(a: Aabb, b: Aabb) {
 export function getInterferenceFeedback(relations: readonly PlacementRelation[]): InterferenceFeedback | undefined {
   let depth = Infinity
   const overlaps: Aabb[] = []
-  for (const { relation } of relations) {
+  const pairs: PartPair[] = []
+  for (const { relation, moving, target } of relations) {
     if (relation.kind !== 'interference') continue
+    const pair = { moving: moving.selection, target: target.selection }
     const { x, y, z } = relation.interferenceDepth
     const thickness = Math.min(x, y, z)
     if (thickness < depth) {
       depth = thickness
       overlaps.unshift(relation.overlap)
+      pairs.unshift(pair)
     } else {
       overlaps.push(relation.overlap)
+      pairs.push(pair)
     }
   }
-  if (overlaps.length) return { kind: 'interference', color: red, label: `Перетин ${distanceLabel(depth)} мм`, overlaps }
+  if (overlaps.length) return { kind: 'interference', color: red, label: `Перетин ${distanceLabel(depth)} мм`, overlaps, pairs }
+}
+
+export function intersectionVertices(project: FurnitureProjectV2, pair: PartPair): Vector3[] | undefined {
+  const find = (selection: PartPair['moving']) => {
+    const unit = selection.unitId === undefined ? undefined : project.units.find((item) => item.id === selection.unitId)
+    const part = (selection.unitId === undefined ? project.looseParts : unit?.parts)?.find((item) => item.id === selection.partId)
+    return part && { part, offset: unit?.position ?? { x: 0, y: 0, z: 0 } }
+  }
+  const boxes = [find(pair.moving), find(pair.target)]
+  if (boxes.some((box) => !box)) return []
+  if (boxes.every((box) => !box!.part.rotation || axes.every((axis) => box!.part.rotation![axis] % 360 === 0))) return
+
+  const anchor = new Vector3().copy(boxes[0]!.part.localPosition).add(new Vector3().copy(boxes[0]!.offset))
+  const planes: { normal: Vector3; distance: number }[] = []
+  for (const box of boxes) {
+    const { part, offset } = box!
+    const bounds = getFinishedPartBounds(part)
+    const rotation = part.rotation ?? { x: 0, y: 0, z: 0 }
+    const euler = new Euler(...axes.map((axis) => (rotation[axis] % 360) * Math.PI / 180) as [number, number, number])
+    const origin = new Vector3().copy(part.localPosition).add(new Vector3().copy(offset)).sub(anchor)
+    for (const axis of axes) {
+      const direction = new Vector3(axis === 'x' ? 1 : 0, axis === 'y' ? 1 : 0, axis === 'z' ? 1 : 0).applyEuler(euler)
+      for (const side of ['min', 'max'] as const) {
+        const sign = side === 'max' ? 1 : -1
+        const normal = direction.clone().multiplyScalar(sign)
+        planes.push({ normal, distance: normal.dot(origin) + sign * (bounds[side][axis] - part.localPosition[axis]) })
+      }
+    }
+  }
+  const scale = Math.max(1, ...planes.map((plane) => Math.abs(plane.distance)))
+  const epsilon = scale * 1e-10
+  const vertices: Vector3[] = []
+  for (let i = 0; i < planes.length; i++) for (let j = i + 1; j < planes.length; j++) for (let k = j + 1; k < planes.length; k++) {
+    const a = planes[i], b = planes[j], c = planes[k]
+    const bc = new Vector3().crossVectors(b.normal, c.normal)
+    const determinant = a.normal.dot(bc)
+    if (Math.abs(determinant) < 1e-12) continue
+    const point = bc.multiplyScalar(a.distance)
+      .add(new Vector3().crossVectors(c.normal, a.normal).multiplyScalar(b.distance))
+      .add(new Vector3().crossVectors(a.normal, b.normal).multiplyScalar(c.distance)).divideScalar(determinant)
+    if (planes.some((plane) => plane.normal.dot(point) > plane.distance + epsilon)) continue
+    if (!vertices.some((vertex) => vertex.distanceTo(point) <= epsilon)) vertices.push(point)
+  }
+  if (vertices.length < 4 || !vertices.some((a) => vertices.some((b) => vertices.some((c) =>
+    Math.abs(new Vector3().subVectors(a, vertices[0]).dot(new Vector3().crossVectors(
+      new Vector3().subVectors(b, vertices[0]), new Vector3().subVectors(c, vertices[0]),
+    ))) > epsilon ** 3)))) return []
+  return vertices.map((vertex) => vertex.add(anchor))
 }
 
 export function getFeedbackModel(

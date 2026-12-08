@@ -2,6 +2,7 @@ import { edgeBandingSides, hasValidFinishedPartBounds, hasValidUnitPartBounds, v
 import { createCabinetTemplate } from './templates/cabinet'
 import type { Axis, EdgeBandingSide, FurnitureProject, FurnitureProjectV2, FurnitureUnit, Part, PartV2, Position } from './types'
 import { isFinitePosition, validateDimensions } from './validation'
+import { partAabb } from '../geometry/aabb'
 
 const invalidFormat = 'Файл має невідомий або пошкоджений формат'
 const partKinds: Part['kind'][] = ['panel', 'shelf', 'board', 'back']
@@ -46,6 +47,16 @@ function isLegacyPart(value: unknown): value is Part {
   return hasPartFields(value) && isFinitePosition((value as Part).position)
 }
 
+function hasValidRotatedBounds(part: PartV2, offset?: Position): boolean {
+  if (!part.rotation) return true
+  try {
+    partAabb(part, offset)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function isLegacyProject(value: unknown): value is FurnitureProject {
   return isRecord(value) && value.version === 1 && typeof value.name === 'string'
     && isArrayOf(value.parts, isLegacyPart)
@@ -56,11 +67,12 @@ export function isPartV2(value: unknown): value is PartV2 {
   const part = value as PartV2
   const { role, localPosition, thicknessAxis, edgeBanding } = part
   return isNonBlank(role) && isFinitePosition(localPosition) && axes.includes(thicknessAxis)
+    && (part.rotation === undefined || isFinitePosition(part.rotation))
     && (part.materialThicknessOverride === undefined || part.materialThicknessOverride === true)
     && isRecord(edgeBanding) && isArrayOf(edgeBanding.sides, isEdgeBandingSide)
     && new Set(edgeBanding.sides).size === edgeBanding.sides.length
     && typeof edgeBanding.thickness === 'number' && typeof edgeBanding.includedInFinishedSize === 'boolean'
-    && validateEdgeBandingDimensions(part).ok && hasValidFinishedPartBounds(part)
+    && validateEdgeBandingDimensions(part).ok && hasValidFinishedPartBounds(part) && hasValidRotatedBounds(part)
 }
 
 function isFurnitureUnit(value: unknown): value is FurnitureUnit {
@@ -70,6 +82,7 @@ function isFurnitureUnit(value: unknown): value is FurnitureUnit {
     && Number.isInteger(unit.templateVersion) && unit.templateVersion > 0 && isFinitePosition(unit.position)
     && isRecord(unit.params) && Object.values(unit.params).every(Number.isFinite)
     && isArrayOf(unit.parts, isPartV2) && hasValidUnitPartBounds(unit)
+    && unit.parts.every((part) => hasValidRotatedBounds(part, unit.position))
 }
 
 export function isProjectV2(value: unknown): value is FurnitureProjectV2 {

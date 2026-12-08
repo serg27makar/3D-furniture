@@ -1,4 +1,6 @@
 import { edgeBandingSides } from '../../domain/edgeBanding'
+import { moveGroup, rotateGroup, scaleGroup } from '../../domain/groupTransforms'
+import { roundAngle } from '../../domain/rotation'
 import { getTemplate } from '../../domain/templates/registry'
 import type { Axis, Dimensions, EdgeBanding, FurnitureUnit, Position } from '../../domain/types'
 import { bandingSideLabel, partDimensionLabel, partDimensions } from '../dimensionLabels'
@@ -33,6 +35,28 @@ const unitDimensions = {
 }
 
 type SaveTemplateHandler = (unit: FurnitureUnit, opener: HTMLButtonElement) => void
+
+function GroupProperties({ count }: { count: number }) {
+  const transform = useEditorStore((state) => state.transformGroup)
+  const vector = (axis: Axis, value: number) => ({ x: axis === 'x' ? value : 0, y: axis === 'y' ? value : 0, z: axis === 'z' ? value : 0 })
+  return <aside className="panel properties">
+    <h2>Властивості</h2><div className="selection-name"><strong>Вибрано деталей: {count}</strong></div>
+    <fieldset><legend>Переміщення групи</legend>
+      {(['x', 'y', 'z'] as const).map((axis) => <NumberField key={axis} label={`Зсув ${axis.toUpperCase()}, мм`} value={0}
+        onCommit={(value) => { if (value) transform((project, parts) => moveGroup(project, parts, vector(axis, value))) }} />)}
+    </fieldset>
+    <fieldset><legend>Обертання групи</legend>
+      {(['x', 'y', 'z'] as const).map((axis) => <NumberField key={axis} label={`Поворот ${axis.toUpperCase()}, °`} value={0}
+        onCommit={(value) => { if (roundAngle(value)) transform((project, parts) => rotateGroup(project, parts, vector(axis, roundAngle(value)))) }} />)}
+    </fieldset>
+    <fieldset><legend>Розмір групи</legend>
+      <NumberField label="Масштаб, %" value={100} min={0.001} onCommit={(value) => {
+        if (value !== 100) transform((project, parts) => scaleGroup(project, parts, value / 100))
+      }} />
+      <small>Масштабування пропорційне для всіх осей.</small>
+    </fieldset>
+  </aside>
+}
 
 function UnitProperties({ unit, onSaveTemplate }: { unit: FurnitureUnit; onSaveTemplate?: SaveTemplateHandler }) {
   const moveUnit = useEditorStore((state) => state.moveUnit)
@@ -79,6 +103,7 @@ function UnitProperties({ unit, onSaveTemplate }: { unit: FurnitureUnit; onSaveT
 }
 
 export function PropertiesPanel({ onSaveTemplate }: { onSaveTemplate?: SaveTemplateHandler }) {
+  const selectedCount = useEditorStore((state) => state.selectedParts.length)
   const selected = useEditorStore((state) => getSelectedPart(state.project, state.selection))
   const unit = useEditorStore(({ project, selection }) => selection?.type === 'unit'
     ? project.units.find((candidate) => candidate.id === selection.unitId)
@@ -87,6 +112,7 @@ export function PropertiesPanel({ onSaveTemplate }: { onSaveTemplate?: SaveTempl
   const duplicate = useEditorStore((state) => state.duplicateSelectedPart)
   const remove = useEditorStore((state) => state.deleteSelected)
   const setMaterial = useEditorStore((state) => state.setSelectedMaterial)
+  if (selectedCount > 1) return <GroupProperties count={selectedCount} />
   if (unit) return <UnitProperties key={unit.id} unit={unit} onSaveTemplate={onSaveTemplate} />
   if (!selected) return <aside className="panel properties empty"><div><h2>Властивості</h2><p>Виберіть меблеву одиницю або деталь.</p></div></aside>
 
@@ -122,6 +148,19 @@ export function PropertiesPanel({ onSaveTemplate }: { onSaveTemplate?: SaveTempl
         const current = committedPart()
         if (current && current.localPosition[axis] !== value) update({ localPosition: { ...current.localPosition, [axis]: value } })
       }} />
+      <fieldset><legend>Нахил</legend>
+        {(['x', 'y', 'z'] as const).map((axis) => (
+          <NumberField key={axis} label={`Кут ${axis.toUpperCase()}, °`} value={selected.rotation?.[axis] ?? 0}
+            onCommit={(value) => {
+              const current = committedPart()
+              const rotation = current?.rotation ?? { x: 0, y: 0, z: 0 }
+              const angle = roundAngle(value)
+              if (current && rotation[axis] !== angle) update({ rotation: { ...rotation, [axis]: angle } })
+            }} />
+        ))}
+        {selected.rotation && (['x', 'y', 'z'] as const).some((axis) => selected.rotation![axis] % 360 !== 0) &&
+          <small>Розміри повернутої деталі змінюються у властивостях.</small>}
+      </fieldset>
       <fieldset className="banding-fields"><legend>Кромка</legend>
         {edgeBandingSides.map((side) => (
           <label key={side} className="banding-checkbox">

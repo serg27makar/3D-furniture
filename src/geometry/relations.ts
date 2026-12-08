@@ -1,6 +1,7 @@
 import type { Axis, FurnitureProjectV2, Position, Selection } from '../domain/types'
 import { assertValidAabb, axes, axisRoundoff, getPlacementGeometry, hasBroadPhaseOverlap, roundoff, signedOverlap, validClearance } from './aabb'
 import type { Aabb, BoundedPart, PlacementOptions } from './aabb'
+import { compareObbs, partObb } from './obb'
 
 export type Contact =
   | { kind: 'face'; axis: Axis; movingSide: 'min' | 'max'; bounds: Aabb }
@@ -71,7 +72,7 @@ export interface PlacementRelation {
   relation: AabbRelation
 }
 
-/** Report exact selected-part relations. Unit envelopes only discard distant groups. */
+/** Classify finished boxes; rotated relation metadata other than kind and gap distance describes AABB envelopes. */
 export function analyzePlacement(
   project: FurnitureProjectV2, selection: Selection, { maxGap = 0, ...options }: PlacementOptions & { maxGap?: number } = {},
 ): PlacementRelation[] {
@@ -79,13 +80,32 @@ export function analyzePlacement(
   const { moving, targets } = getPlacementGeometry(project, selection, options)
   const results: PlacementRelation[] = []
   if (!moving) return results
+  const geometry = new Map<string, { part: FurnitureProjectV2['looseParts'][number]; offset: Position }>()
+  const key = (part: BoundedPart) => JSON.stringify([part.selection.unitId ?? null, part.selection.partId])
+  for (const part of project.looseParts) geometry.set(JSON.stringify([null, part.id]), { part, offset: { x: 0, y: 0, z: 0 } })
+  for (const unit of project.units) for (const part of unit.parts) {
+    geometry.set(JSON.stringify([unit.id, part.id]), { part, offset: unit.position })
+  }
   for (const group of targets) {
     if (!hasBroadPhaseOverlap(moving.bounds, group.bounds, clearance)) continue
     for (const source of moving.parts) for (const target of group.parts) {
-      const relation = compareAabbs(source.bounds, target.bounds)
+      let relation = compareAabbs(source.bounds, target.bounds)
+      const a = geometry.get(key(source))!
+      const b = geometry.get(key(target))!
+      const rotated = (part: typeof a.part) => part.rotation && axes.some((axis) => part.rotation![axis] % 90 !== 0)
+      if (rotated(a.part) || rotated(b.part)) {
+        const exact = compareObbs(partObb(a.part, a.offset), partObb(b.part, b.offset), source.bounds, target.bounds)
+        if (exact.kind === 'gap') {
+          const gaps = relation.kind === 'gap' ? relation.gap.axes : { x: 0, y: 0, z: 0 }
+          relation = { kind: 'gap', gap: { axes: gaps, distance: exact.distance } }
+        } else if (exact.kind === 'contact' && relation.kind !== 'contact') {
+          if (relation.kind === 'gap') continue
+          relation = { kind: 'contact', contact: { kind: 'edge', bounds: relation.overlap } }
+        }
+      }
       if (relation.kind === 'gap' && relation.gap.distance > clearance) {
         if (!Number.isFinite(relation.gap.distance)) continue
-        const uncertainty = Math.hypot(...axes.filter((axis) => relation.gap.axes[axis] > 0)
+        const uncertainty = Math.hypot(...axes
           .map((axis) => axisRoundoff(source.bounds, target.bounds, axis)))
         if (relation.gap.distance > clearance + uncertainty + roundoff(clearance, relation.gap.distance)) continue
       }

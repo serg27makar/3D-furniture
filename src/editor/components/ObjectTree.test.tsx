@@ -1,6 +1,6 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useEditorStore } from '../store'
 import { LibraryPanel } from './LibraryPanel'
 
@@ -106,5 +106,36 @@ describe('project object tree', () => {
     act(() => store.selectPart(null))
     expect(disclosure).not.toHaveAccessibleDescription()
     expect(disclosure).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('uses the multiple-selection contract for modified clicks and highlights every selected part', () => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet')
+    store.addBoard()
+    const unit = useEditorStore.getState().project.units[0]
+    const part = unit.parts[0]
+    const loose = useEditorStore.getState().project.looseParts[0]
+    const togglePart = vi.fn()
+    const selectPart = vi.spyOn(useEditorStore.getState(), 'selectPart')
+    act(() => useEditorStore.setState({ selectedParts: [
+      { type: 'part', partId: part.id, unitId: unit.id },
+      { type: 'part', partId: loose.id },
+    ], togglePart } as never))
+    const view = render(<LibraryPanel />)
+    const partButton = screen.getByRole('button', { name: part.name })
+    const looseButton = within(screen.getByRole('list', { name: 'Окремі деталі' })).getByRole('button', { name: loose.name })
+    expect(partButton).toHaveAttribute('aria-pressed', 'true')
+    expect(looseButton).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(partButton, { ctrlKey: true })
+    fireEvent.click(looseButton, { shiftKey: true })
+    expect(togglePart).toHaveBeenNthCalledWith(1, part.id, unit.id)
+    expect(togglePart).toHaveBeenNthCalledWith(2, loose.id)
+    fireEvent.click(partButton)
+    expect(selectPart).toHaveBeenCalledWith(part.id, unit.id)
+    fireEvent.click(screen.getByRole('button', { name: `Деталі: ${unit.name}` }))
+    expect(screen.getByRole('button', { name: `Деталі: ${unit.name}` })).toHaveAccessibleDescription('Вибрано деталь')
+    view.unmount()
+    selectPart.mockRestore()
+    useEditorStore.setState({ selectedParts: undefined, togglePart: undefined } as never)
   })
 })

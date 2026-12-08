@@ -3,16 +3,16 @@ import { TransformControls } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
 import type { Group } from 'three'
 import { useEditorStore } from '../editor/store'
-import { beginMoveDrag, getMoveTarget, isMoveHandle } from './transformAdapter'
+import { beginMoveDrag, beginRotateDrag, getMoveTarget, isMoveHandle } from './transformAdapter'
 
 interface MoveGizmoProps {
   proxy: Group
-  enabled: boolean
+  mode: 'move' | 'rotate' | undefined
   orbit: RefObject<{ enabled: boolean } | null>
 }
 
 interface OwnedDrag {
-  session: ReturnType<typeof beginMoveDrag>
+  session: ReturnType<typeof beginMoveDrag> | ReturnType<typeof beginRotateDrag>
   pointerId: number
   touchAction: string
   nativePointerUp: boolean
@@ -26,7 +26,7 @@ function restorePointerInput(canvas: HTMLCanvasElement, { pointerId, touchAction
   canvas.style.touchAction = touchAction
 }
 
-export function MoveGizmo({ proxy, enabled, orbit }: MoveGizmoProps) {
+export function MoveGizmo({ proxy, mode, orbit }: MoveGizmoProps) {
   const canvas = useThree((state) => state.gl.domElement)
   const pending = useRef<{ event: PointerEvent; touchAction: string } | null>(null)
   const drag = useRef<OwnedDrag | null>(null)
@@ -102,7 +102,7 @@ export function MoveGizmo({ proxy, enabled, orbit }: MoveGizmoProps) {
   }, [canvas])
 
   useLayoutEffect(() => {
-    if (!enabled) return
+    if (!mode) return
     return () => {
       const active = drag.current
       drag.current = null
@@ -114,33 +114,34 @@ export function MoveGizmo({ proxy, enabled, orbit }: MoveGizmoProps) {
         }
       }
     }
-  }, [canvas, enabled])
+  }, [canvas, mode])
 
   const start = (handle: unknown) => {
     const pointer = pending.current
-    if (!isMoveHandle(handle) || !pointer || !pointer.event.isPrimary || pointer.event.button !== primaryButton || drag.current) return
-    const { project, selection, preview } = useEditorStore.getState()
-    const target = getMoveTarget(preview?.project ?? project, selection)
+    if (!mode || (mode === 'move' ? !isMoveHandle(handle) : !['X', 'Y', 'Z', 'E', 'XYZE'].includes(String(handle)))
+      || !pointer || !pointer.event.isPrimary || pointer.event.button !== primaryButton || drag.current) return
+    const { project, selection, selectedParts, preview } = useEditorStore.getState()
+    const target = getMoveTarget(preview?.project ?? project, selection, selectedParts)
     if (!target) return
 
     pointer.event.preventDefault()
-    const session = beginMoveDrag(target, handle, orbit.current, {
-      proxyStart: proxy.position.clone(),
-      onEnd: (committed) => {
+    const onEnd = (committed: boolean) => {
         const active = drag.current
         drag.current = null
+        if (selectedParts.length > 1 && mode === 'rotate') proxy.rotation.set(0, 0, 0)
         if (!active || (committed && active.nativePointerUp)) return
         // Remove the native move listener immediately. Only a primary pointerup resets Drei's drag.
         disconnectControl.current?.()
         restorePointerInput(canvas, active)
         if (!committed) {
-          const { project, selection } = useEditorStore.getState()
-          const restored = getMoveTarget(project, selection)?.origin
+          const { project, selection, selectedParts: parts } = useEditorStore.getState()
+          const restored = getMoveTarget(project, selection, parts)?.origin
           if (restored) proxy.position.set(restored.x, restored.y, restored.z)
         }
         setControlVersion((version) => version + 1)
-      },
-    })
+    }
+    const session = mode === 'rotate' ? beginRotateDrag(orbit.current, onEnd)
+      : beginMoveDrag(target, handle as Parameters<typeof beginMoveDrag>[1], orbit.current, { proxyStart: proxy.position.clone(), onEnd })
     drag.current = { session, pointerId: pointer.event.pointerId, touchAction: pointer.touchAction, nativePointerUp: false }
     consumeClick.current = pointer.event.pointerId
     // The drag belongs to the handle, so scene selection and orbit must not receive this down event.
@@ -153,15 +154,19 @@ export function MoveGizmo({ proxy, enabled, orbit }: MoveGizmoProps) {
   }
 
   const preview = () => {
-    const position = drag.current?.session.preview(proxy.position)
-    if (position) proxy.position.set(position.x, position.y, position.z)
+    if (mode === 'rotate') drag.current?.session.preview(proxy.rotation)
+    else {
+      const position = drag.current?.session.preview(proxy.position)
+      if (position) proxy.position.set(position.x, position.y, position.z)
+    }
   }
 
-  return enabled ? <MoveControls key={controlVersion} canvas={canvas} proxy={proxy} disconnectRef={disconnectControl}
+  return mode ? <MoveControls key={`${mode}-${controlVersion}`} mode={mode} canvas={canvas} proxy={proxy} disconnectRef={disconnectControl}
     onStart={start} onPreview={preview} /> : null
 }
 
-function MoveControls({ canvas, proxy, disconnectRef, onStart, onPreview }: {
+function MoveControls({ mode, canvas, proxy, disconnectRef, onStart, onPreview }: {
+  mode: 'move' | 'rotate'
   canvas: HTMLCanvasElement
   proxy: Group
   disconnectRef: RefObject<(() => void) | null>
@@ -186,7 +191,7 @@ function MoveControls({ canvas, proxy, disconnectRef, onStart, onPreview }: {
     return dispose
   }, [canvas, disconnectRef])
 
-  return <TransformControls ref={connect} domElement={stagingElement} object={proxy} mode="translate" space="world"
+  return <TransformControls ref={connect} domElement={stagingElement} object={proxy} mode={mode === 'move' ? 'translate' : 'rotate'} space="world"
     onMouseDown={() => {
       // three-stdlib exposes its picked axis at runtime, though its declarations mark it private.
       if (controlRef.current) onStart(Reflect.get(controlRef.current, 'axis'))

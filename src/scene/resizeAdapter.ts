@@ -38,6 +38,9 @@ export function getResizeCage(project: FurnitureProjectV2, selection: Selection)
   if (!selection) return
   const owner = project.units.find(({ id }) => id === selection.unitId)
   const part = getSelectedPart(project, selection)
+  if (part?.rotation && axes.some((axis) => part.rotation![axis] % 360 !== 0)) return
+  if (selection.type === 'unit' && owner?.parts.some((candidate) =>
+    candidate.rotation && axes.some((axis) => candidate.rotation![axis] % 360 !== 0))) return
   const bounds = selection.type === 'unit' ? getFinishedUnitBounds(owner?.parts ?? []) : part && getFinishedPartBounds(part)
   if (!bounds) return
 

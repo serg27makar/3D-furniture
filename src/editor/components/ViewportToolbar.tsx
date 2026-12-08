@@ -3,7 +3,7 @@ import { isEditableKeyTarget } from '../keyboard'
 import { useEditorStore } from '../store'
 import { GRID_STEP } from '../../geometry/snapping'
 
-export type TransformMode = 'move' | 'resize'
+export type TransformMode = 'move' | 'resize' | 'rotate'
 type SelectionScope = 'part' | 'unit'
 
 interface ViewportToolbarProps {
@@ -20,10 +20,10 @@ export function ViewportToolbar({ mode, onModeChange, scope, onScopeChange }: Vi
     const switchMode = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
       const key = event.key.toLowerCase()
-      if (key !== 'w' && key !== 'r') return
+      if (key !== 'w' && key !== 'r' && key !== 'e') return
       if (isEditableKeyTarget(event)) return
       event.preventDefault()
-      onModeChange(key === 'w' ? 'move' : 'resize')
+      onModeChange(key === 'w' ? 'move' : key === 'r' ? 'resize' : 'rotate')
     }
     window.addEventListener('keydown', switchMode)
     return () => window.removeEventListener('keydown', switchMode)
@@ -40,6 +40,8 @@ export function ViewportToolbar({ mode, onModeChange, scope, onScopeChange }: Vi
           onClick={() => onModeChange('move')}>Переміщення</button>
         <button type="button" aria-pressed={mode === 'resize'} aria-keyshortcuts="R" title="Розмір (R)"
           onClick={() => onModeChange('resize')}>Розмір</button>
+        <button type="button" aria-pressed={mode === 'rotate'} aria-keyshortcuts="E" title="Обертання (E)"
+          onClick={() => onModeChange('rotate')}>Обертання</button>
       </div>
       <div className="scene-selection" role="group" aria-label="Прив’язка">
         <span className="viewport-step">Крок {GRID_STEP} мм</span>
