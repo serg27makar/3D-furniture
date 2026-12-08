@@ -31,8 +31,26 @@ describe('App', () => {
     const [cabinet] = useEditorStore.getState().project.units
     expect(cabinet.name).toBe('Тумбочка')
     expect(cabinet.parts.filter((part) => part.kind === 'shelf')).toHaveLength(1)
-    await user.click(screen.getByRole('button', { name: 'Додати полицю' }))
+    await user.click(screen.getByRole('button', { name: 'Додати полиці' }))
     expect(useEditorStore.getState().project.units[0].parts.filter((part) => part.kind === 'shelf')).toHaveLength(2)
+  })
+
+  it('shows shelf, drawer and door controls together while a cabinet part is selected', () => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet')
+    const cabinet = useEditorStore.getState().project.units[0]
+    store.selectPart(cabinet.parts.find(({ role }) => role === 'shelf-1')!.id, cabinet.id)
+
+    render(<App />)
+
+    expect(screen.getByRole('group', { name: 'Наповнення шафи' })).toBeVisible()
+    expect(screen.getByRole('spinbutton', { name: 'Кількість нових полиць' })).toHaveValue(1)
+    expect(screen.getByRole('button', { name: 'Додати полиці' })).toBeVisible()
+    expect(screen.getByRole('combobox', { name: 'Що додати' })).toBeVisible()
+    for (const label of ['Шухляди', 'Розпашні', 'Подвійні розпашні', 'Розсувні', 'Горизонтально-відкидні']) {
+      expect(screen.getByRole('option', { name: label })).toBeInTheDocument()
+    }
+    expect(screen.queryByRole('button', { name: 'Додати полицю' })).not.toBeInTheDocument()
   })
 
   it('adds a shelf in an available slot through the 180 mm cabinet UI', async () => {
@@ -41,7 +59,7 @@ describe('App', () => {
     const cabinetHeight = screen.getByRole('spinbutton', { name: 'Висота тумбочки, мм' })
     fireEvent.change(cabinetHeight, { target: { value: '180' } })
     await user.click(screen.getByRole('button', { name: 'Створити тумбочку' }))
-    await user.click(screen.getByRole('button', { name: 'Додати полицю' }))
+    await user.click(screen.getByRole('button', { name: 'Додати полиці' }))
 
     expect(screen.getByRole('button', { name: 'Полиця 2' })).toHaveAttribute('aria-pressed', 'true')
     const y = Number((screen.getByRole('textbox', { name: 'Y, мм' }) as HTMLInputElement).value)

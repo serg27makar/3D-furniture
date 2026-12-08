@@ -169,6 +169,50 @@ describe('editor store edge cases', () => {
     expect(new Set(ids).size).toBe(ids.length)
   })
 
+  it('adds multiple shelves as one undoable edit and selects the last shelf', () => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet')
+    const [cabinet] = useEditorStore.getState().project.units
+    const before = useEditorStore.getState().project
+
+    store.addCabinetShelves(cabinet.id, 2)
+
+    const after = useEditorStore.getState()
+    const updated = after.project.units[0]
+    expect(updated.parts.filter(({ kind }) => kind === 'shelf')).toHaveLength(3)
+    expect(updated.parts.filter(({ role }) => /^shelf-/.test(role)).map(({ role }) => role)).toEqual(['shelf-1', 'shelf-2', 'shelf-3'])
+    const lastShelf = updated.parts.find(({ role }) => role === 'shelf-3')!
+    expect(after.selection).toEqual({ type: 'part', unitId: cabinet.id, partId: lastShelf.id })
+    store.undo()
+    expect(useEditorStore.getState().project).toEqual(before)
+    store.redo()
+    expect(useEditorStore.getState().project).toEqual(after.project)
+  })
+
+  it.each([0, 1.5, 11])('rejects invalid bulk shelf quantity %s without changing the project', (count) => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet')
+    const [cabinet] = useEditorStore.getState().project.units
+    const before = useEditorStore.getState().project
+
+    store.addCabinetShelves(cabinet.id, count)
+
+    expect(useEditorStore.getState().project).toBe(before)
+    expect(useEditorStore.getState().error).toMatch(/1 до 10/)
+  })
+
+  it('does not keep partial shelf insertion when the requested quantity does not fit', () => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet', { height: 108, shelfCount: 3 })
+    const [cabinet] = useEditorStore.getState().project.units
+    const before = useEditorStore.getState().project
+
+    store.addCabinetShelves(cabinet.id, 2)
+
+    expect(useEditorStore.getState().project).toBe(before)
+    expect(useEditorStore.getState().error).toMatch(/Недостатньо місця/i)
+  })
+
   it('reports an error instead of throwing when edited sides cannot accept a shelf', () => {
     useEditorStore.getState().loadCabinet()
     const [cabinet] = useEditorStore.getState().project.units

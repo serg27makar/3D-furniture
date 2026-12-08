@@ -59,6 +59,7 @@ interface EditorState extends DocumentSnapshot {
   newProject: () => void
   addBoard: () => void
   addShelf: () => void
+  addCabinetShelves: (unitId: string, count: number) => void
   addCabinetFacade: (kind: CabinetFacadeKind, opening: CabinetOpening, count: number) => void
   removeCabinetFacade: (unitId: string, moduleId: string) => void
   selectUnit: (unitId: string | null) => void
@@ -414,6 +415,28 @@ export const useEditorStore = create<EditorState>((set, get) => {
         selection: { type: 'part', unitId: cabinet.id, partId: id },
       }
     }, 'Не вдалося додати полицю'),
+    addCabinetShelves: (unitId, count) => perform(({ project }) => {
+      if (!Number.isSafeInteger(count) || count < 1 || count > 10) {
+        throw new Error('Вкажіть цілу кількість полиць від 1 до 10')
+      }
+      let nextProject = project
+      let cabinet = nextProject.units.find(({ id }) => id === unitId)
+      if (!cabinet) throw new Error('Виберіть меблеву одиницю для полиць')
+
+      let lastShelfId = ''
+      for (let index = 0; index < count; index += 1) {
+        const nextNumber = cabinet.parts.reduce((last, part) => {
+          const number = Number(part.role.match(/^shelf-(\d+)$/)?.[1])
+          return Number.isSafeInteger(number) ? Math.max(last, number) : last
+        }, 0) + 1
+        const shelf = createCabinetShelf(nextProject, cabinet, nextNumber)
+        lastShelfId = reserveId(projectEntityIds(nextProject), `${cabinet.id}-${shelf.role}`)
+        nextProject = replaceParts(nextProject, [...cabinet.parts, { ...shelf, id: lastShelfId }], cabinet.id)
+        cabinet = nextProject.units.find(({ id }) => id === unitId)
+        if (!cabinet) throw new Error('Меблева одиниця більше недоступна')
+      }
+      return { project: nextProject, selection: { type: 'part', unitId, partId: lastShelfId } }
+    }, 'Не вдалося додати полиці'),
     addCabinetFacade: (kind, opening, count) => perform(({ project, selection }) => {
       const unitId = selection?.unitId
       const cabinet = project.units.find((unit) => unit.id === unitId)

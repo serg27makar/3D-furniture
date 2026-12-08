@@ -6,7 +6,7 @@ import type { Axis, Dimensions, EdgeBanding, FurnitureUnit, Position } from '../
 import { bandingSideLabel, partDimensionLabel, partDimensions } from '../dimensionLabels'
 import { getSelectedPart, useEditorStore } from '../store'
 import { NumberField } from './NumberField'
-import { CabinetFacadeControls } from './CabinetFacadeControls'
+import { CabinetContentsControls } from './CabinetContentsControls'
 import { materials } from '../factories'
 
 function PositionFields({ position, onChange }: { position: Position; onChange: (axis: Axis, value: number) => void }) {
@@ -59,6 +59,10 @@ function GroupProperties({ count }: { count: number }) {
   </aside>
 }
 
+function hasCabinetStructure(unit: FurnitureUnit): boolean {
+  return ['left', 'right', 'top', 'bottom'].every((role) => unit.parts.some((part) => part.role === role))
+}
+
 function UnitProperties({ unit, onSaveTemplate }: { unit: FurnitureUnit; onSaveTemplate?: SaveTemplateHandler }) {
   const moveUnit = useEditorStore((state) => state.moveUnit)
   const resizeUnit = useEditorStore((state) => state.resizeUnit)
@@ -87,7 +91,7 @@ function UnitProperties({ unit, onSaveTemplate }: { unit: FurnitureUnit; onSaveT
           ))}
         </fieldset>
       )}
-      {template?.id === 'cabinet' && <CabinetFacadeControls unit={unit} />}
+      {hasCabinetStructure(unit) && <CabinetContentsControls unit={unit} />}
       <PositionFields position={unit.position} onChange={(axis, value) => {
         const current = committedUnit()
         if (current && current.position[axis] !== value) moveUnit(unit.id, { ...current.position, [axis]: value })
@@ -108,6 +112,9 @@ export function PropertiesPanel({ onSaveTemplate }: { onSaveTemplate?: SaveTempl
   const selectedCount = useEditorStore((state) => state.selectedParts.length)
   const selected = useEditorStore((state) => getSelectedPart(state.project, state.selection))
   const unit = useEditorStore(({ project, selection }) => selection?.type === 'unit'
+    ? project.units.find((candidate) => candidate.id === selection.unitId)
+    : undefined)
+  const selectedOwner = useEditorStore(({ project, selection }) => selection?.type === 'part' && selection.unitId !== undefined
     ? project.units.find((candidate) => candidate.id === selection.unitId)
     : undefined)
   const update = useEditorStore((state) => state.updateSelected)
@@ -139,6 +146,7 @@ export function PropertiesPanel({ onSaveTemplate }: { onSaveTemplate?: SaveTempl
     <aside key={selected.id} className="panel properties">
       <h2>Властивості</h2>
       <div className="selection-name"><strong>{selected.name}</strong><span>{{ panel: 'панель', shelf: 'полиця', board: 'дошка', back: 'задня стінка' }[selected.kind]}</span></div>
+      {selectedOwner && hasCabinetStructure(selectedOwner) && <CabinetContentsControls unit={selectedOwner} />}
       <fieldset><legend>Розміри</legend>
         {(['x', 'y', 'z'] as const).map((axis) => {
           const { key } = partDimensions[axis]

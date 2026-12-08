@@ -61,7 +61,6 @@ export function LibraryPanel({ saveRequest, saveOpener, onCloseSave, repository 
   const addCustomTemplate = useEditorStore((state) => state.addCustomTemplate)
   const saveUnitAsTemplate = useEditorStore((state) => state.saveUnitAsTemplate)
   const addBoard = useEditorStore((state) => state.addBoard)
-  const addShelf = useEditorStore((state) => state.addShelf)
   const [version, setVersion] = useState(0)
   const [result, setResult] = useState<CatalogResult | null>(null)
   const [action, setAction] = useState<DialogAction | null>(null)
@@ -333,7 +332,6 @@ export function LibraryPanel({ saveRequest, saveOpener, onCloseSave, repository 
         <span className="asset-icon board-icon" />
         <span><strong>Дошка</strong><small>Вільна прямокутна деталь</small></span>
       </button>
-      <button className="button secondary wide" onClick={addShelf}>Додати полицю</button>
       <ObjectTree />
       {currentAction?.kind === 'delete' && (
         <TemplateDialog title="Видалити шаблон" pending={pending} onClose={closeAction}>
