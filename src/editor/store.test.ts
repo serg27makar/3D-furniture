@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createCabinetTemplate } from '../domain/templates/cabinet'
+import { getCabinetOpenings } from '../domain/templates/cabinetFacades'
 import { analyzePlacement } from '../geometry/relations'
 import { parseProjectV2, serializeProject } from '../persistence/projectFile'
 import { createCustomTemplateSnapshot } from '../templates/customTemplates'
@@ -518,5 +519,36 @@ describe('editor store edge cases', () => {
     expect(project.units).toHaveLength(2)
     expect(project.looseParts).toHaveLength(1)
     expect(parseProjectV2(serializeProject(project))).toEqual({ ok: true, project })
+  })
+
+  it('adds, removes, undoes and redoes a drawer facade without changing another cabinet', () => {
+    const store = useEditorStore.getState()
+    store.addUnit('cabinet')
+    store.addUnit('cabinet')
+    const [cabinet, otherCabinet] = useEditorStore.getState().project.units
+    const otherParts = otherCabinet.parts
+    const [opening] = getCabinetOpenings(cabinet)
+    store.selectUnit(cabinet.id)
+
+    store.addCabinetFacade('drawer-stack', opening, 2)
+    const withFacade = useEditorStore.getState().project.units[0]
+    const module = withFacade.facadeModules?.[0]
+    expect(module).toMatchObject({ kind: 'drawer-stack', count: 2, opening })
+    expect(withFacade.parts.filter(({ role }) => role.startsWith(`facade-${module!.id}-`))).toHaveLength(10)
+    expect(new Set(withFacade.parts.map(({ id }) => id)).size).toBe(withFacade.parts.length)
+    const savedProject = useEditorStore.getState().project
+    expect(parseProjectV2(serializeProject(savedProject))).toEqual({ ok: true, project: savedProject })
+
+    store.undo()
+    expect(useEditorStore.getState().project.units[0].facadeModules ?? []).toEqual([])
+    store.redo()
+    expect(useEditorStore.getState().project.units[0]).toEqual(withFacade)
+
+    store.removeCabinetFacade(cabinet.id, module!.id)
+    expect(useEditorStore.getState().project.units[0].facadeModules ?? []).toEqual([])
+    expect(useEditorStore.getState().project.units[0].parts.some(({ role }) => role.startsWith(`facade-${module!.id}-`))).toBe(false)
+    expect(useEditorStore.getState().project.units[1].parts).toBe(otherParts)
+    store.undo()
+    expect(useEditorStore.getState().project.units[0]).toEqual(withFacade)
   })
 })

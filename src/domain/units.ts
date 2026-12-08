@@ -170,6 +170,7 @@ export function addUnitFromParts(
     templateVersion: blueprint.templateVersion,
     params: { ...blueprint.params },
     parts,
+    ...(blueprint.facadeModules && { facadeModules: structuredClone(blueprint.facadeModules) }),
     position: findFreePosition(project, parts),
   }
   return appendUnit(project, unit)

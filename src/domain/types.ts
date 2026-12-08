@@ -59,6 +59,22 @@ export interface FurnitureUnit {
   position: Position
   params: Record<string, number>
   parts: PartV2[]
+  facadeModules?: CabinetFacadeModule[]
+}
+
+export type CabinetFacadeKind = 'drawer-stack' | 'hinged-single' | 'hinged-double' | 'sliding' | 'horizontal-lift'
+
+export interface CabinetOpening {
+  id: string
+  minY: number
+  maxY: number
+}
+
+export interface CabinetFacadeModule {
+  id: string
+  kind: CabinetFacadeKind
+  opening: CabinetOpening
+  count: number
 }
 
 export interface FurnitureProjectV2 {

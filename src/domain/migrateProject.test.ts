@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { parseProjectV2, serializeProject } from '../persistence/projectFile'
-import { isLegacyProject } from './migrateProject'
+import { isLegacyProject, isProjectV2 } from './migrateProject'
 import { createCabinetTemplate } from './templates/cabinet'
-import type { Part } from './types'
+import type { FurnitureProjectV2, Part } from './types'
+import { addUnit } from './units'
 
 const params = { width: 800, height: 900, depth: 420, panelThickness: 18, shelfCount: 1 }
 
@@ -21,6 +22,22 @@ function savedAsLocalPart(part: Part) {
 }
 
 describe('version 1 project migration', () => {
+  it('accepts old V2 units without facade modules and validates optional module data', () => {
+    const empty: FurnitureProjectV2 = { version: 2, name: 'Test', units: [], looseParts: [] }
+    const project = addUnit(empty, 'cabinet')
+    expect(isProjectV2(project)).toBe(true)
+
+    const valid = structuredClone(project)
+    valid.units[0].facadeModules = [{
+      id: 'drawer-one', kind: 'drawer-stack', opening: { id: 'opening-1', minY: 36, maxY: 400 }, count: 2,
+    }]
+    expect(isProjectV2(valid)).toBe(true)
+
+    const invalid = structuredClone(valid)
+    invalid.units[0].facadeModules![0].count = 0
+    expect(isProjectV2(invalid)).toBe(false)
+  })
+
   it('infers nominal parameters and preserves saved world geometry of a complete translated cabinet', () => {
     const cabinet = createCabinetTemplate(params)
     const project = {

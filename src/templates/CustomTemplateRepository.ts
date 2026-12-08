@@ -1,4 +1,4 @@
-import type { EdgeBanding, FurnitureUnit, PartV2 } from '../domain/types'
+import type { CabinetFacadeModule, EdgeBanding, FurnitureUnit, PartV2 } from '../domain/types'
 
 export type TemplatePart = Readonly<Omit<PartV2, 'id' | 'dimensions' | 'material' | 'localPosition' | 'edgeBanding'>> & {
   readonly dimensions: Readonly<PartV2['dimensions']>
@@ -13,6 +13,7 @@ export interface CustomTemplate {
   readonly name: string
   readonly params: Readonly<Record<string, number>>
   readonly parts: readonly TemplatePart[]
+  readonly facadeModules?: readonly CabinetFacadeModule[]
 }
 
 export interface CustomTemplateRepository {

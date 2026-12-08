@@ -1,7 +1,8 @@
 import { isPartV2 } from '../domain/migrateProject'
 import { cornerBenchName } from '../domain/templates/cornerBench'
 import { builtInTemplates } from '../domain/templates/registry'
-import type { FurnitureProjectV2, FurnitureUnit, PartV2 } from '../domain/types'
+import { isCabinetFacadeModule } from '../domain/templates/cabinetFacades'
+import type { CabinetFacadeModule, FurnitureProjectV2, FurnitureUnit, PartV2 } from '../domain/types'
 import { addUnitFromParts } from '../domain/units'
 import { CustomTemplateError, type CustomTemplate, type TemplatePart } from './CustomTemplateRepository'
 
@@ -58,12 +59,22 @@ function readPart(value: unknown): TemplatePart {
   return Object.freeze(copy)
 }
 
+function readFacadeModules(value: unknown): readonly CabinetFacadeModule[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || !value.every(isCabinetFacadeModule)
+    || new Set(value.map(({ id }) => id)).size !== value.length) {
+    throw new CustomTemplateError('invalid-snapshot')
+  }
+  return Object.freeze(value.map((module) => Object.freeze({ ...module, opening: Object.freeze({ ...module.opening }) })))
+}
+
 export function readCustomTemplate(value: unknown, persisted = false): CustomTemplate {
   if (!isRecord(value) || !Number.isInteger(value.schemaVersion)) {
     throw new CustomTemplateError('invalid-snapshot')
   }
   if (value.schemaVersion !== schemaVersion) throw new CustomTemplateError('unsupported-version')
   const { id, name, params, parts } = value
+  const facadeModules = readFacadeModules(value.facadeModules)
   if (typeof id !== 'string' || !id.startsWith(customIdPrefix) || id.length <= customIdPrefix.length
     || typeof name !== 'string' || !name
     || !isRecord(params) || !Object.values(params).every(Number.isFinite)
@@ -82,6 +93,7 @@ export function readCustomTemplate(value: unknown, persisted = false): CustomTem
     name,
     params: Object.freeze({ ...params } as Record<string, number>),
     parts: Object.freeze(Array.from(parts, readPart)),
+    ...(facadeModules && { facadeModules }),
   })
 }
 
@@ -92,6 +104,7 @@ export function createCustomTemplateSnapshot(name: string, unit: FurnitureUnit):
     name,
     params: unit.params,
     parts: unit.parts,
+    ...(unit.facadeModules && { facadeModules: unit.facadeModules }),
   })
 }
 
@@ -102,5 +115,6 @@ export function instantiateCustomTemplate(project: FurnitureProjectV2, template:
     templateVersion: 1,
     params: { ...template.params },
     parts: template.parts.map(copyTemplatePart),
+    ...(template.facadeModules && { facadeModules: structuredClone(template.facadeModules).map((module) => ({ ...module, opening: { ...module.opening } })) }),
   }, `unit-${crypto.randomUUID()}`)
 }

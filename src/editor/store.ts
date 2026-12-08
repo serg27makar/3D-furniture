@@ -3,7 +3,8 @@ import { hasRepresentableFinishedPartBounds, hasValidFinishedPartBounds, hasVali
 import { isPartV2, migrateProject } from '../domain/migrateProject'
 import { createCabinetShelf, type CabinetParams } from '../domain/templates/cabinet'
 import { movePart, moveUnit, resizePartFace, resizeUnit, resizeUnitFace, type PartFace, type PartSelection } from '../domain/transforms'
-import type { FurnitureProject, FurnitureProjectV2, FurnitureUnit, PartV2, Position, Selection } from '../domain/types'
+import type { CabinetFacadeKind, CabinetOpening, FurnitureProject, FurnitureProjectV2, FurnitureUnit, PartV2, Position, Selection } from '../domain/types'
+import { generateCabinetFacadeParts } from '../domain/templates/cabinetFacades'
 import { addUnit, duplicateUnit, projectEntityIds, removeUnit, reserveId } from '../domain/units'
 import { findSafeCorrection, type CorrectionResult } from '../geometry/autoCorrect'
 import { analyzePlacement } from '../geometry/relations'
@@ -54,6 +55,8 @@ interface EditorState extends DocumentSnapshot {
   newProject: () => void
   addBoard: () => void
   addShelf: () => void
+  addCabinetFacade: (kind: CabinetFacadeKind, opening: CabinetOpening, count: number) => void
+  removeCabinetFacade: (unitId: string, moduleId: string) => void
   selectUnit: (unitId: string | null) => void
   selectPart: (id: string | null, unitId?: string) => void
   updateSelected: (patch: Partial<Omit<PartV2, 'id' | 'role' | 'materialThicknessOverride'>>, token?: PreviewToken) => void
@@ -183,8 +186,9 @@ export const useEditorStore = create<EditorState>((set, get) => {
         }
 
         const selection = update.selection === undefined ? before.selection : update.selection
+        const latestSelection = update.selection === undefined ? null : update.selection
         const collisionSelections = project === before.project ? before.collisionSelections
-          : unresolvedCollisions(project, before.collisionSelections)
+          : unresolvedCollisions(project, before.collisionSelections, latestSelection)
         const after = { project, selection, collisionSelections }
         const history = recordChange(state.history, before, after)
         accepted = true
@@ -385,6 +389,39 @@ export const useEditorStore = create<EditorState>((set, get) => {
         selection: { type: 'part', unitId: cabinet.id, partId: id },
       }
     }, 'Не вдалося додати полицю'),
+    addCabinetFacade: (kind, opening, count) => perform(({ project, selection }) => {
+      const unitId = selection?.unitId
+      const cabinet = project.units.find((unit) => unit.id === unitId)
+      if (!cabinet || cabinet.templateId !== 'cabinet') throw new Error('Спочатку виберіть тумбочку або шафу')
+      if ((cabinet.facadeModules ?? []).some((module) => module.opening.id === opening.id)) {
+        throw new Error('У цьому отворі вже є фасад. Спочатку видаліть його')
+      }
+      const ids = projectEntityIds(project)
+      const id = reserveId(ids, `facade-${kind}`)
+      const module = { id, kind, opening: { ...opening }, count }
+      const generated = generateCabinetFacadeParts(cabinet, module)
+      const parts = generated.map((part) => ({ ...part, id: reserveId(ids, `${cabinet.id}-${part.role}`) }))
+      const units = project.units.map((unit) => unit.id === cabinet.id
+        ? { ...unit, facadeModules: [...(unit.facadeModules ?? []), module], parts: [...unit.parts, ...parts] }
+        : unit)
+      return { project: { ...project, units }, selection: { type: 'unit', unitId: cabinet.id } }
+    }, 'Не вдалося додати фасад'),
+    removeCabinetFacade: (unitId, moduleId) => perform(({ project }) => {
+      const cabinet = project.units.find((unit) => unit.id === unitId)
+      if (!cabinet || cabinet.templateId !== 'cabinet') return {}
+      const modules = cabinet.facadeModules ?? []
+      if (!modules.some((module) => module.id === moduleId)) return {}
+      const prefix = `facade-${moduleId}-`
+      const updated = {
+        ...cabinet,
+        facadeModules: modules.filter((module) => module.id !== moduleId),
+        parts: cabinet.parts.filter((part) => !part.role.startsWith(prefix)),
+      }
+      return {
+        project: { ...project, units: project.units.map((unit) => unit.id === unitId ? updated : unit) },
+        selection: { type: 'unit', unitId },
+      }
+    }, 'Не вдалося видалити фасад'),
     selectUnit: (unitId) => select((project) =>
       unitId !== null && project.units.some((unit) => unit.id === unitId) ? { type: 'unit', unitId } : null,
     ),

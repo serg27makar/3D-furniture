@@ -12,6 +12,45 @@ async function downloadProject(page: Page) {
   return { path, project: JSON.parse(await readFile(path, 'utf8')) as FurnitureProjectV2 }
 }
 
+test('adds cabinet drawers and horizontal doors and keeps them through resize and project save', async ({ page }) => {
+  await page.goto('/')
+  const tree = page.getByRole('region', { name: 'Об’єкти проєкту' })
+  await page.getByRole('button', { name: 'Створити тумбочку' }).click()
+  const cabinet = tree.getByRole('button', { name: 'Тумбочка', exact: true })
+  await expect(cabinet).toHaveAttribute('aria-pressed', 'true')
+  const addFacade = page.getByRole('button', { name: 'Додати фасад' })
+  const opening = page.getByRole('combobox', { name: 'Відділення' })
+  const kind = page.getByRole('combobox', { name: 'Тип фасаду' })
+
+  await kind.selectOption('drawer-stack')
+  await page.getByRole('spinbutton', { name: 'Кількість шухляд' }).fill('3')
+  await addFacade.click()
+  await expect(page.getByText('Шухляди', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Додати фасад' })).toBeDisabled()
+
+  const nextOpening = opening.locator('option').nth(1)
+  await opening.selectOption(await nextOpening.getAttribute('value') ?? '')
+  await kind.selectOption('horizontal-lift')
+  await page.getByRole('spinbutton', { name: 'Кількість стулок' }).fill('1')
+  await addFacade.click()
+  await expect(page.getByText('Горизонтально-відкидні', { exact: true })).toBeVisible()
+
+  await cabinet.click()
+  const width = page.getByLabel('Ширина, мм', { exact: true })
+  await width.fill('920')
+  await width.press('Enter')
+  const saved = await downloadProject(page)
+  const cabinetUnit = saved.project.units[0]
+  expect(cabinetUnit.params.width).toBe(920)
+  expect(cabinetUnit.facadeModules).toHaveLength(2)
+  expect(cabinetUnit.parts.filter(({ role }) => role?.startsWith('facade-')).length).toBeGreaterThan(0)
+
+  await page.reload()
+  await page.locator('input[type=file]').setInputFiles(saved.path)
+  const reopened = (await downloadProject(page)).project
+  expect(reopened).toEqual(saved.project)
+})
+
 test('adds a shelf to the selected custom cabinet beside a built-in cabinet', async ({ page }) => {
   await page.goto('/')
   const tree = page.getByRole('region', { name: 'Об’єкти проєкту' })

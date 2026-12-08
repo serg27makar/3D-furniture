@@ -3,6 +3,7 @@ import type { Axis, FurnitureProject, FurnitureProjectV2, FurnitureUnit, PartV2,
 import { translateBounds, validateDimensions } from '../validation'
 import { defaultMaterial } from '../../editor/factories'
 import { signedOverlap } from '../../geometry/aabb'
+import { generateCabinetFacadeParts, getCabinetOpenings } from './cabinetFacades'
 
 export interface CabinetParams {
   width: number
@@ -241,24 +242,33 @@ function stockShelfCenters(
   }))
 }
 
-export function resizeCabinet(unit: FurnitureUnit, params: Record<string, number>): Pick<FurnitureUnit, 'parts' | 'params'> {
+export function resizeCabinet(unit: FurnitureUnit, params: Record<string, number>): Pick<FurnitureUnit, 'parts' | 'params' | 'facadeModules'> {
   if (params.shelfCount !== unit.params.shelfCount) validateShelfCount(params.shelfCount)
 
+  const modules = unit.facadeModules ?? []
+  const modulePrefixes = modules.map(({ id }) => `facade-${id}-`)
+  const facadeParts = unit.parts.filter((part) => modulePrefixes.some((prefix) => part.role.startsWith(prefix)))
+  const structure: FurnitureUnit = {
+    ...unit,
+    facadeModules: undefined,
+    parts: unit.parts.filter((part) => !modulePrefixes.some((prefix) => part.role.startsWith(prefix))),
+  }
+
   // Compare nominal geometry to preserve edits in the parts owned by this instance.
-  const previousParts = generateLegacyParts({ ...unit.params, shelfCount: 1 })
+  const previousParts = generateLegacyParts({ ...structure.params, shelfCount: 1 })
   const nextParts = generateLegacyParts({ ...params, shelfCount: 1 })
   const previousByRole = new Map(previousParts.map((part) => [part.role, part]))
   const nextByRole = new Map(nextParts.map((part) => [part.role, part]))
   const previousShelf = previousByRole.get('shelf-1')!
   const nextShelf = nextByRole.get('shelf-1')!
-  const oldThickness = unit.params.panelThickness
+  const oldThickness = structure.params.panelThickness
   const newThickness = params.panelThickness
-  const oldOpening = unit.params.height - 2 * oldThickness
+  const oldOpening = structure.params.height - 2 * oldThickness
   const newOpening = params.height - 2 * newThickness
-  const shelves = unit.parts.filter((part) => part.kind === 'shelf')
-  const stockCenters = stockShelfCenters(unit, shelves, previousByRole, params)
+  const shelves = structure.parts.filter((part) => part.kind === 'shelf')
+  const stockCenters = stockShelfCenters(structure, shelves, previousByRole, params)
 
-  const parts = unit.parts.map((part) => {
+  const parts = structure.parts.map((part) => {
     if (part.kind === 'shelf') {
       const proportion = (part.localPosition.y - oldThickness) / oldOpening
       const editedY = oldOpening === newOpening && oldThickness === newThickness
@@ -274,7 +284,30 @@ export function resizeCabinet(unit: FurnitureUnit, params: Record<string, number
       ? adjustGeometry(part, previous, next)
       : part
   })
-  return { parts, params: { ...params, shelfCount: shelves.length } }
+  const resizedParams = { ...params, shelfCount: shelves.length }
+  const nextUnit: FurnitureUnit = { ...structure, params: resizedParams, parts }
+  const nextModules = modules.map((module) => {
+    const openingNumber = Number(module.opening.id.match(/^opening-([1-9]\d*)$/)?.[1])
+    const opening = getCabinetOpenings(nextUnit)[openingNumber - 1]
+    if (!opening) throw new Error('Змініть або видаліть фасад перед таким розміром шафи')
+    return { ...module, opening }
+  })
+  const resizedFacadeParts = nextModules.flatMap((module, index) => {
+    const oldModule = modules[index]
+    const oldNominal = generateCabinetFacadeParts(unit, oldModule)
+    const newNominal = generateCabinetFacadeParts(nextUnit, module)
+    return newNominal.flatMap((next) => {
+      const previous = oldNominal.find((part) => part.role === next.role)
+      const actual = facadeParts.find((part) => part.role === next.role)
+      if (!previous || !actual) return [] // Deleted parts stay deleted.
+      return [{ ...adjustGeometry(actual, previous, next), id: actual.id }]
+    })
+  })
+  return {
+    parts: [...parts, ...resizedFacadeParts],
+    params: resizedParams,
+    ...(unit.facadeModules === undefined ? {} : { facadeModules: nextModules }),
+  }
 }
 
 export function createCabinetTemplate(params: CabinetParams): FurnitureProject {

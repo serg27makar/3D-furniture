@@ -4,6 +4,7 @@ import type { Axis, Dimensions, EdgeBanding, FurnitureUnit, Position } from '../
 import { bandingSideLabel, partDimensionLabel, partDimensions } from '../dimensionLabels'
 import { getSelectedPart, useEditorStore } from '../store'
 import { NumberField } from './NumberField'
+import { CabinetFacadeControls } from './CabinetFacadeControls'
 import { materials } from '../factories'
 
 function PositionFields({ position, onChange }: { position: Position; onChange: (axis: Axis, value: number) => void }) {
@@ -62,6 +63,7 @@ function UnitProperties({ unit, onSaveTemplate }: { unit: FurnitureUnit; onSaveT
           ))}
         </fieldset>
       )}
+      {template?.id === 'cabinet' && <CabinetFacadeControls unit={unit} />}
       <PositionFields position={unit.position} onChange={(axis, value) => {
         const current = committedUnit()
         if (current && current.position[axis] !== value) moveUnit(unit.id, { ...current.position, [axis]: value })

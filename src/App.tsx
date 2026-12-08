@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
-import { EditorCanvas } from './scene/EditorCanvas'
+import { lazy, Suspense, useEffect, useRef, useState, type PointerEvent } from 'react'
 import { LibraryPanel } from './editor/components/LibraryPanel'
 import { PropertiesPanel } from './editor/components/PropertiesPanel'
 import { PartsListDialog } from './editor/components/PartsListDialog'
@@ -7,6 +6,8 @@ import { isEditableKeyTarget } from './editor/keyboard'
 import { useEditorStore } from './editor/store'
 import { parseProjectV2, serializeProject } from './persistence/projectFile'
 import type { FurnitureUnit } from './domain/types'
+
+const EditorCanvas = lazy(() => import('./scene/EditorCanvas').then(({ EditorCanvas }) => ({ default: EditorCanvas })))
 
 function prepareHistoryPress(event: PointerEvent<HTMLButtonElement>) {
   if (!event.isPrimary || event.button !== 0) return
@@ -85,7 +86,9 @@ export default function App() {
       <div className="status-row">{error && <div className="error-banner" role="alert">{error}<button onClick={() => setError(null)}>×</button></div>}</div>
       <main className="workspace">
         <LibraryPanel saveRequest={saveTemplate?.unit} saveOpener={saveTemplate?.opener} onCloseSave={() => setSaveTemplate(null)} />
-        <EditorCanvas />
+        <Suspense fallback={<div className="scene scene-loading" role="status">Завантаження 3D-сцени…</div>}>
+          <EditorCanvas />
+        </Suspense>
         <PropertiesPanel onSaveTemplate={(unit, opener) => setSaveTemplate({ unit, opener })} />
       </main>
       <PartsListDialog open={partsOpen} onClose={() => setPartsOpen(false)} />

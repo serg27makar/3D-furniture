@@ -1,5 +1,6 @@
 import { edgeBandingSides, hasValidFinishedPartBounds, hasValidUnitPartBounds, validateEdgeBandingDimensions } from './edgeBanding'
 import { createCabinetTemplate } from './templates/cabinet'
+import { isCabinetFacadeModule } from './templates/cabinetFacades'
 import type { Axis, EdgeBandingSide, FurnitureProject, FurnitureProjectV2, FurnitureUnit, Part, PartV2, Position } from './types'
 import { isFinitePosition, validateDimensions } from './validation'
 
@@ -69,6 +70,8 @@ function isFurnitureUnit(value: unknown): value is FurnitureUnit {
   return isNonBlank(unit.id) && isNonBlank(unit.name) && isNonBlank(unit.templateId)
     && Number.isInteger(unit.templateVersion) && unit.templateVersion > 0 && isFinitePosition(unit.position)
     && isRecord(unit.params) && Object.values(unit.params).every(Number.isFinite)
+    && (unit.facadeModules === undefined || (isArrayOf(unit.facadeModules, isCabinetFacadeModule)
+      && new Set(unit.facadeModules.map(({ id }) => id)).size === unit.facadeModules.length))
     && isArrayOf(unit.parts, isPartV2) && hasValidUnitPartBounds(unit)
 }
 

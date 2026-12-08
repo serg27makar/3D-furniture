@@ -34,6 +34,15 @@ html,body,#root{height:100%}.app-shell{height:100dvh;min-height:0;grid-template-
 .resize-handle[aria-disabled="true"]{border-color:#84909d;background:#252b33;box-shadow:none;cursor:not-allowed}
 .resize-handle[aria-disabled="true"]::after{content:"";display:block;width:8px;margin:auto;border-top:1px solid #aeb6c0;transform:rotate(-45deg)}
 .properties-actions{display:flex;flex-wrap:wrap;gap:8px}
+.properties .facade-controls{display:grid;grid-template-columns:1fr 1fr;align-items:start}
+.facade-controls>label,.facade-controls>.button,.facade-notice,.facade-module-list{grid-column:1/-1}
+.facade-controls>.button:disabled{opacity:.55;cursor:not-allowed}
+.facade-module-list{display:grid;gap:8px;padding-top:10px;border-top:1px solid #363e48;font-size:13px}
+.facade-module-list>ul{display:grid;gap:7px;list-style:none;margin:0;padding:0}
+.facade-module-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;padding:8px;border:1px solid #3a424d;border-radius:8px;background:#191d23}
+.facade-module-list li>span{display:grid;gap:3px;min-width:0}
+.facade-module-list li small{color:#9ca6b3}
+.facade-module-list li .button{padding:6px 8px;font-size:12px}
 
 .template-catalog .eyebrow{outline-offset:3px}
 .template-search{color:#aeb6c0;font-size:12px;display:grid;gap:5px}
