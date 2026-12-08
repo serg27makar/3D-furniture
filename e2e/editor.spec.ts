@@ -5,6 +5,27 @@ import { getFinishedPartBounds } from '../src/domain/edgeBanding'
 import type { FurnitureProjectV2 } from '../src/domain/types'
 import { addUnit } from '../src/domain/units'
 
+test('keeps an edge hinge and its numeric opening angle through undo and project reload', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Додати дошку' }).click()
+  const axis = page.getByRole('combobox', { name: 'Вісь обертання' })
+  await expect(axis.locator('option')).toHaveCount(13)
+  await axis.selectOption('y:min:max')
+  const angle = page.getByRole('textbox', { name: 'Кут навколо краю, °' })
+  await angle.fill('85')
+  await angle.press('Enter')
+  const saved = await downloadProject(page)
+  expect(saved.project.looseParts[0].rotationEdge).toEqual({ axis: 'y', first: 'min', second: 'max' })
+  expect(saved.project.looseParts[0].edgeRotationAngle).toBe(85)
+  await page.getByRole('button', { name: 'Скасувати', exact: true }).click()
+  await expect(angle).toHaveValue('0')
+  await page.reload()
+  await page.locator('input[type=file]').setInputFiles(saved.path)
+  const reopened = (await downloadProject(page)).project
+  expect(reopened.looseParts[0].rotationEdge).toEqual(saved.project.looseParts[0].rotationEdge)
+  expect(reopened.looseParts[0].edgeRotationAngle).toBe(85)
+})
+
 async function downloadProject(page: Page) {
   const pending = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Зберегти', exact: true }).click()

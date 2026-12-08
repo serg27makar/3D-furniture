@@ -1,5 +1,6 @@
 import { getFinishedPartBounds } from '../domain/edgeBanding'
-import { Euler, Vector3 } from 'three'
+import { Vector3 } from 'three'
+import { getPartOrientation, getPivotOffset } from '../domain/rotation'
 import type { Axis, FurnitureProjectV2, FurnitureUnit, PartV2, Position, Selection } from '../domain/types'
 import { hasFiniteOrderedBounds, isFinitePosition, translateBounds, validateDimensions } from '../domain/validation'
 
@@ -41,14 +42,15 @@ export function partAabb(part: PartV2, unitPosition = origin): Aabb {
     throw new RangeError('Part geometry must be finite and have positive dimensions')
   }
   let bounds = getFinishedPartBounds(part)
-  if (part.rotation && axes.some((axis) => part.rotation![axis] % 360 !== 0)) {
-    const rotation = new Euler(...axes.map((axis) => (part.rotation![axis] % 360) * Math.PI / 180) as [number, number, number])
+  if ((part.rotation && axes.some((axis) => part.rotation![axis] % 360 !== 0)) || (part.edgeRotationAngle ?? 0) % 360 !== 0) {
+    const rotation = getPartOrientation(part)
+    const pivot = getPivotOffset(part)
     const min = { x: Infinity, y: Infinity, z: Infinity }
     const max = { x: -Infinity, y: -Infinity, z: -Infinity }
     for (const x of [bounds.min.x, bounds.max.x]) for (const y of [bounds.min.y, bounds.max.y]) for (const z of [bounds.min.z, bounds.max.z]) {
-      const point = new Vector3(x - part.localPosition.x, y - part.localPosition.y, z - part.localPosition.z).applyEuler(rotation)
+      const point = new Vector3(x - part.localPosition.x - pivot.x, y - part.localPosition.y - pivot.y, z - part.localPosition.z - pivot.z).applyQuaternion(rotation)
       for (const axis of axes) {
-        const value = point[axis] + part.localPosition[axis]
+        const value = point[axis] + part.localPosition[axis] + pivot[axis]
         min[axis] = Math.min(min[axis], value)
         max[axis] = Math.max(max[axis], value)
       }

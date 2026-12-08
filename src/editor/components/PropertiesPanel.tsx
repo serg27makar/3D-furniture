@@ -1,6 +1,6 @@
 import { edgeBandingSides } from '../../domain/edgeBanding'
 import { moveGroup, rotateGroup, scaleGroup } from '../../domain/groupTransforms'
-import { roundAngle } from '../../domain/rotation'
+import { roundAngle, rotationEdges } from '../../domain/rotation'
 import { getTemplate } from '../../domain/templates/registry'
 import type { Axis, Dimensions, EdgeBanding, FurnitureUnit, Position } from '../../domain/types'
 import { bandingSideLabel, partDimensionLabel, partDimensions } from '../dimensionLabels'
@@ -33,6 +33,17 @@ const unitDimensions = {
   panelThickness: 'Товщина плити, мм',
   cushionThickness: 'Товщина подушки, мм',
   backThickness: 'Товщина спинки, мм',
+}
+
+const edgeSideName = {
+  x: { min: 'ліворуч', max: 'праворуч' },
+  y: { min: 'знизу', max: 'зверху' },
+  z: { min: 'ззаду', max: 'спереду' },
+} as const
+const edgeAxisName = { x: 'вздовж ширини', y: 'вертикальний', z: 'вздовж глибини' } as const
+function rotationEdgeLabel(edge: (typeof rotationEdges)[number]) {
+  const other = (['x', 'y', 'z'] as const).filter((axis) => axis !== edge.axis)
+  return `${edgeAxisName[edge.axis]} край: ${edgeSideName[other[0]][edge.first]}, ${edgeSideName[other[1]][edge.second]}`
 }
 
 type SaveTemplateHandler = (unit: FurnitureUnit, opener: HTMLButtonElement) => void
@@ -118,6 +129,7 @@ export function PropertiesPanel({ onSaveTemplate }: { onSaveTemplate?: SaveTempl
     ? project.units.find((candidate) => candidate.id === selection.unitId)
     : undefined)
   const update = useEditorStore((state) => state.updateSelected)
+  const setRotationEdge = useEditorStore((state) => state.setSelectedRotationEdge)
   const duplicate = useEditorStore((state) => state.duplicateSelectedPart)
   const remove = useEditorStore((state) => state.deleteSelected)
   const setMaterial = useEditorStore((state) => state.setSelectedMaterial)
@@ -159,7 +171,24 @@ export function PropertiesPanel({ onSaveTemplate }: { onSaveTemplate?: SaveTempl
         if (current && current.localPosition[axis] !== value) update({ localPosition: { ...current.localPosition, [axis]: value } })
       }} />
       <fieldset><legend>Нахил</legend>
-        {(['x', 'y', 'z'] as const).map((axis) => (
+        <label>Вісь обертання
+          <select aria-label="Вісь обертання" value={selected.rotationEdge ? `${selected.rotationEdge.axis}:${selected.rotationEdge.first}:${selected.rotationEdge.second}` : 'center'}
+            onChange={(event) => {
+              const edge = rotationEdges.find(({ axis, first, second }) => `${axis}:${first}:${second}` === event.currentTarget.value)
+              setRotationEdge(edge)
+            }}>
+            <option value="center">Центр деталі</option>
+            {rotationEdges.map((edge) => <option key={`${edge.axis}:${edge.first}:${edge.second}`} value={`${edge.axis}:${edge.first}:${edge.second}`}>{rotationEdgeLabel(edge)}</option>)}
+          </select>
+        </label>
+        {selected.rotationEdge ? <>
+          <NumberField label="Кут навколо краю, °" value={selected.edgeRotationAngle ?? 0} onCommit={(value) => {
+            const current = committedPart()
+            const angle = roundAngle(value)
+            if (current && current.edgeRotationAngle !== angle) update({ edgeRotationAngle: angle })
+          }} />
+          <small>Обертання відбувається навколо вибраного краю. Край можна вибрати й у сцені.</small>
+        </> : (['x', 'y', 'z'] as const).map((axis) => (
           <NumberField key={axis} label={`Кут ${axis.toUpperCase()}, °`} value={selected.rotation?.[axis] ?? 0}
             onCommit={(value) => {
               const current = committedPart()

@@ -26,6 +26,7 @@ export function EditorCanvas() {
   const selection = useEditorStore((state) => state.selection)
   const selectUnit = useEditorStore((state) => state.selectUnit)
   const selectPart = useEditorStore((state) => state.selectPart)
+  const setRotationEdge = useEditorStore((state) => state.setSelectedRotationEdge)
   const selectedParts = useEditorStore((state) => (state as typeof state & { selectedParts?: readonly PartSelection[] }).selectedParts)
   const togglePart = useEditorStore((state) => (state as typeof state & { togglePart: (id: string, unitId?: string) => void }).togglePart)
   const preview = useEditorStore((state) => state.preview?.pointerTransform ? state.preview : null)
@@ -55,11 +56,14 @@ export function EditorCanvas() {
         <directionalLight position={[3, 5, 4]} intensity={2.2} castShadow />
         {project.units.map((unit) => (
           <UnitGroup key={unit.id} unit={unit} selection={selection} selectedParts={highlightedParts} selectWholeUnit={scope === 'unit'}
-            onSelectUnit={selectUnit} onSelectPart={selectScenePart} />
+            onSelectUnit={selectUnit} onSelectPart={selectScenePart}
+            rotationPartId={mode === 'rotate' && selectedParts?.length <= 1 && selection?.type === 'part' && selection.unitId === unit.id ? selection.partId : undefined}
+            onSelectRotationEdge={setRotationEdge} />
         ))}
         {project.looseParts.map((part) => (
           <PartMesh key={part.id} part={part} selected={highlightedParts.some((selected) => selected.unitId === undefined && selected.partId === part.id)}
-            onSelect={(id, toggle) => selectScenePart(id, undefined, toggle)} />
+            onSelect={(id, toggle) => selectScenePart(id, undefined, toggle)}
+            onSelectRotationEdge={mode === 'rotate' && selectedParts?.length <= 1 && selection?.type === 'part' && selection.unitId === undefined && selection.partId === part.id ? setRotationEdge : undefined} />
         ))}
         <Grid infiniteGrid cellSize={0.1} sectionSize={1} fadeDistance={8} cellColor="#39414c" sectionColor="#596575" />
         <OrbitControls ref={orbit} target={orbitTarget} />

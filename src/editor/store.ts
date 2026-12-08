@@ -1,9 +1,10 @@
 import { create } from 'zustand'
 import { hasRepresentableFinishedPartBounds, hasValidFinishedPartBounds, hasValidUnitPartBounds, validateEdgeBandingDimensions } from '../domain/edgeBanding'
 import { isPartV2, migrateProject } from '../domain/migrateProject'
+import { changePartPivot, sameRotationEdge } from '../domain/rotation'
 import { createCabinetShelf, type CabinetParams } from '../domain/templates/cabinet'
 import { movePart, moveUnit, resizePartFace, resizeUnit, resizeUnitFace, type PartFace, type PartSelection } from '../domain/transforms'
-import type { CabinetFacadeKind, CabinetOpening, FurnitureProject, FurnitureProjectV2, FurnitureUnit, PartV2, Position, Selection } from '../domain/types'
+import type { CabinetFacadeKind, CabinetOpening, FurnitureProject, FurnitureProjectV2, FurnitureUnit, PartV2, Position, RotationEdge, Selection } from '../domain/types'
 import { generateCabinetFacadeParts } from '../domain/templates/cabinetFacades'
 import { addUnit, duplicateUnit, projectEntityIds, removeUnit, reserveId } from '../domain/units'
 import { findSafeCorrection, type CorrectionResult } from '../geometry/autoCorrect'
@@ -65,6 +66,7 @@ interface EditorState extends DocumentSnapshot {
   selectUnit: (unitId: string | null) => void
   selectPart: (id: string | null, unitId?: string) => void
   updateSelected: (patch: Partial<Omit<PartV2, 'id' | 'role' | 'materialThicknessOverride'>>, token?: PreviewToken) => boolean
+  setSelectedRotationEdge: (edge?: RotationEdge) => boolean
   deleteSelected: () => void
   setSelectedMaterial: (materialId: string) => void
   replaceProject: (project: FurnitureProject | FurnitureProjectV2) => void
@@ -494,6 +496,14 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const parts = getParts(project, selection.unitId).map((part) => part.id === current.id ? updated : part)
       return { project: replaceParts(project, parts, selection.unitId) }
     }, 'Некоректне значення', token),
+    setSelectedRotationEdge: (edge) => {
+      const { project, selection, updateSelected } = get()
+      const current = getSelectedPart(project, selection)
+      if (!current || sameRotationEdge(current.rotationEdge, edge)) return false
+      const next = changePartPivot(current, edge)
+      return updateSelected({ rotationEdge: next.rotationEdge, edgeRotationAngle: next.edgeRotationAngle,
+        rotation: next.rotation, localPosition: next.localPosition })
+    },
     deleteSelected: () => perform(({ project, selection }) => {
       if (!selection) return {}
       if (selection.type === 'unit') return { project: removeUnit(project, selection.unitId), selection: null }

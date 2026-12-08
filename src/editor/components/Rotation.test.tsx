@@ -43,6 +43,26 @@ it('rounds typed angles to tenths of a degree', () => {
   expect(field).toHaveValue('-12.4')
 })
 
+it('selects a persistent edge and edits its opening angle numerically', () => {
+  const part = board('door', at(0, 100, 0), 120, 180, 18)
+  const state = useEditorStore.getState
+  state().replaceProject(project([part]))
+  state().selectPart(part.id)
+  render(<PropertiesPanel />)
+  const edge = screen.getByLabelText('Вісь обертання')
+  expect(edge.querySelectorAll('option')).toHaveLength(13)
+  fireEvent.change(edge, { target: { value: 'y:min:max' } })
+  expect(state().project.looseParts[0].rotationEdge).toEqual({ axis: 'y', first: 'min', second: 'max' })
+  const angle = screen.getByLabelText('Кут навколо краю, °')
+  fireEvent.change(angle, { target: { value: '75' } })
+  fireEvent.blur(angle)
+  expect(state().project.looseParts[0].edgeRotationAngle).toBe(75)
+  const saved = parseProjectV2(serializeProject(state().project))
+  expect(saved.ok && saved.project.looseParts[0].edgeRotationAngle).toBe(75)
+  act(() => state().undo())
+  expect(angle).toHaveValue('0')
+})
+
 it('rotates bounds about the part center and preserves rotation in templates', () => {
   const part = { ...board('Деталь', at(10, 100, 20), 120, 18, 80), rotation: { x: 0, y: 0, z: 90 } }
   const bounds = partAabb(part)

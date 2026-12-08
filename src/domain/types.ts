@@ -35,6 +35,11 @@ export interface FurnitureProject {
 export type ValidationResult = { ok: true } | { ok: false; message: string }
 
 export type Axis = keyof Position
+export interface RotationEdge {
+  axis: Axis
+  first: 'min' | 'max'
+  second: 'min' | 'max'
+}
 export type EdgeBandingSide = 'minU' | 'maxU' | 'minV' | 'maxV'
 
 export interface EdgeBanding {
@@ -47,6 +52,8 @@ export interface PartV2 extends Omit<Part, 'position'> {
   role: string
   localPosition: Position
   rotation?: Position
+  rotationEdge?: RotationEdge
+  edgeRotationAngle?: number
   thicknessAxis: Axis
   edgeBanding: EdgeBanding
   materialThicknessOverride?: true

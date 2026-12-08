@@ -1,6 +1,8 @@
 import { getFinishedUnitBounds } from '../domain/edgeBanding'
 import { moveGroup, rotateGroup } from '../domain/groupTransforms'
 import { roundAngle } from '../domain/rotation'
+import { getPartOrientation, getPartPivotWorld } from '../domain/rotation'
+import { Quaternion } from 'three'
 import type { Axis, FurnitureProjectV2, Position, Selection } from '../domain/types'
 import type { PartSelection } from '../domain/transforms'
 import { getSelectedPart, useEditorStore } from '../editor/store'
@@ -20,6 +22,15 @@ export interface MoveTarget {
   selection: NonNullable<Selection>
   position: Position
   origin: Position
+}
+
+export function getRotationOrigin(project: FurnitureProjectV2, selection: Selection): Position | undefined {
+  const part = getSelectedPart(project, selection)
+  if (!part) return
+  const pivot = getPartPivotWorld(part)
+  const owner = project.units.find((unit) => unit.id === selection?.unitId)
+  const [x, y, z] = toScenePosition({ x: pivot.x + (owner?.position.x ?? 0), y: pivot.y + (owner?.position.y ?? 0), z: pivot.z + (owner?.position.z ?? 0) })
+  return { x, y, z }
 }
 
 export function getMoveTarget(project: FurnitureProjectV2, selection: Selection, selectedParts: readonly PartSelection[] = []): MoveTarget | undefined {
@@ -110,10 +121,24 @@ export function beginRotateDrag(orbit: { enabled: boolean } | null, onEnd?: (com
   const selection = useEditorStore.getState().selection
   const group = useEditorStore.getState().selectedParts.length > 1
   const initial = group ? { x: 0, y: 0, z: 0 } : getSelectedPart(session.startProject, selection)?.rotation ?? { x: 0, y: 0, z: 0 }
+  const part = group ? undefined : getSelectedPart(session.startProject, selection)
+  const edge = part?.rotationEdge
+  const base = part && edge ? getPartOrientation({ ...part, edgeRotationAngle: 0 }) : undefined
+  let lastEdgeAngle = part?.edgeRotationAngle ?? 0
   let last = initial
   return {
-    preview(rotation: Position) {
+    preview(rotation: Position, quaternion?: Quaternion) {
       if (!session.active || selection?.type !== 'part') return
+      if (edge && base && quaternion) {
+        const relative = base.clone().invert().multiply(quaternion)
+        const component = relative[edge.axis]
+        const angle = roundAngle(2 * Math.atan2(component, relative.w) * 180 / Math.PI)
+        if (angle !== lastEdgeAngle) {
+          if (!session.apply((state, token) => state.updateSelected({ edgeRotationAngle: angle }, token))) return
+          lastEdgeAngle = angle
+        }
+        return
+      }
       const degrees = { x: roundAngle(rotation.x * 180 / Math.PI), y: roundAngle(rotation.y * 180 / Math.PI), z: roundAngle(rotation.z * 180 / Math.PI) }
       if (axes.some((axis) => Math.abs(degrees[axis] - last[axis]) > 1e-8)) {
         if (!session.apply((state, token) => group

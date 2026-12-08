@@ -1,6 +1,6 @@
 import { Edges } from '@react-three/drei'
 import type { ThreeEvent } from '@react-three/fiber'
-import type { FurnitureUnit, Selection } from '../domain/types'
+import type { FurnitureUnit, RotationEdge, Selection } from '../domain/types'
 import type { PartSelection } from '../domain/transforms'
 import { PartMesh } from './PartMesh'
 import { getUnitBounds, toScenePosition } from './units'
@@ -12,9 +12,11 @@ interface UnitGroupProps {
   selectWholeUnit: boolean
   onSelectUnit: (id: string) => void
   onSelectPart: (partId: string, unitId: string, toggle: boolean) => void
+  rotationPartId?: string
+  onSelectRotationEdge?: (edge: RotationEdge) => void
 }
 
-export function UnitGroup({ unit, selection, selectedParts, selectWholeUnit, onSelectUnit, onSelectPart }: UnitGroupProps) {
+export function UnitGroup({ unit, selection, selectedParts, selectWholeUnit, onSelectUnit, onSelectPart, rotationPartId, onSelectRotationEdge }: UnitGroupProps) {
   const unitSelection = selection?.unitId === unit.id ? selection : null
   const bounds = unitSelection?.type === 'unit' ? getUnitBounds(unit.parts) : undefined
   const selectUnit = (event: ThreeEvent<MouseEvent>) => {
@@ -27,7 +29,8 @@ export function UnitGroup({ unit, selection, selectedParts, selectWholeUnit, onS
     <group position={toScenePosition(unit.position)} onClick={selectWholeUnit ? selectUnit : undefined}>
       {unit.parts.map((part) => (
         <PartMesh key={part.id} part={part} selected={selectedParts.some((selected) => selected.unitId === unit.id && selected.partId === part.id)}
-          onSelect={selectWholeUnit ? undefined : selectPart} />
+          onSelect={selectWholeUnit ? undefined : selectPart}
+          onSelectRotationEdge={part.id === rotationPartId ? onSelectRotationEdge : undefined} />
       ))}
       {bounds && (
         <mesh position={bounds.center} raycast={() => null}>

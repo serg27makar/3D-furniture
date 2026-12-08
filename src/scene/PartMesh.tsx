@@ -1,17 +1,20 @@
 import type { ThreeEvent } from '@react-three/fiber'
 import { Edges } from '@react-three/drei'
 import { Color } from 'three'
-import type { PartV2 } from '../domain/types'
+import type { PartV2, RotationEdge } from '../domain/types'
+import { getPartOrientation, getPartPivotWorld, getPivotOffset } from '../domain/rotation'
 import { millimetersToSceneUnits, toScenePosition } from './units'
 import { getPartAppearance, getPartRenderLayout } from './partAppearance'
+import { RotationEdgeHandles } from './RotationEdgeHandles'
 
 interface PartMeshProps {
   part: PartV2
   selected: boolean
   onSelect?: (id: string, toggle: boolean) => void
+  onSelectRotationEdge?: (edge: RotationEdge) => void
 }
 
-export function PartMesh({ part, selected, onSelect }: PartMeshProps) {
+export function PartMesh({ part, selected, onSelect, onSelectRotationEdge }: PartMeshProps) {
   const appearance = getPartAppearance(part, selected)
   const { raw, finished, strips } = getPartRenderLayout(part)
   const hasBanding = strips.length > 0
@@ -21,10 +24,12 @@ export function PartMesh({ part, selected, onSelect }: PartMeshProps) {
     event.stopPropagation()
     onSelect?.(part.id, event.ctrlKey || event.shiftKey)
   }
-  const rotation = part.rotation ?? { x: 0, y: 0, z: 0 }
+  const pivot = getPivotOffset(part)
+  const worldPivot = getPartPivotWorld(part)
   return (
-    <group position={toScenePosition(part.localPosition)} rotation={['x', 'y', 'z'].map((axis) =>
-      (rotation[axis as keyof typeof rotation] % 360) * Math.PI / 180) as [number, number, number]} onClick={onSelect ? handleClick : undefined}>
+    <group position={toScenePosition(worldPivot)} onClick={onSelect ? handleClick : undefined}>
+      <group quaternion={getPartOrientation(part)}>
+        <group position={toScenePosition({ x: -pivot.x, y: -pivot.y, z: -pivot.z })}>
       <mesh position={toScenePosition(raw.center)} castShadow receiveShadow>
         <boxGeometry args={raw.size.map(millimetersToSceneUnits) as typeof raw.size} />
         <meshStandardMaterial color={appearance.materialColor} emissive={appearance.emissive} emissiveIntensity={appearance.emissiveIntensity} />
@@ -43,6 +48,9 @@ export function PartMesh({ part, selected, onSelect }: PartMeshProps) {
           {outline}
         </mesh>
       )}
+      {onSelectRotationEdge && <RotationEdgeHandles part={part} onSelect={onSelectRotationEdge} />}
+        </group>
+      </group>
     </group>
   )
 }

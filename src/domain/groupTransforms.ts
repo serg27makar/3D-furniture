@@ -3,6 +3,7 @@ import { axes, partAabb } from '../geometry/aabb'
 import { hasRepresentableFinishedPartBounds } from './edgeBanding'
 import { isPartV2 } from './migrateProject'
 import { roundAngle } from './rotation'
+import { getPivotOffset } from './rotation'
 import type { PartSelection } from './transforms'
 import type { FurnitureProjectV2, PartV2, Position } from './types'
 import { isFinitePosition } from './validation'
@@ -99,7 +100,12 @@ export function rotateGroup(project: FurnitureProjectV2, selections: readonly Pa
     if (axes.every((axis) => rotation[axis] % 360 === 0)) return target.part
     const orientation = quaternion.clone().multiply(new Quaternion().setFromEuler(euler(target.part.rotation ?? origin)))
     const result = new Euler().setFromQuaternion(orientation, 'XYZ')
-    return { ...target.part, localPosition: localPoint(target, center, (point) => point.applyQuaternion(quaternion)), rotation: { x: roundAngle(result.x * 180 / Math.PI), y: roundAngle(result.y * 180 / Math.PI), z: roundAngle(result.z * 180 / Math.PI) } }
+    const pivot = getPivotOffset(target.part)
+    const pivotTarget = { ...target, part: { ...target.part, localPosition: {
+      x: target.part.localPosition.x + pivot.x, y: target.part.localPosition.y + pivot.y, z: target.part.localPosition.z + pivot.z,
+    } } }
+    const nextPivot = localPoint(pivotTarget, center, (point) => point.applyQuaternion(quaternion))
+    return { ...target.part, localPosition: { x: nextPivot.x - pivot.x, y: nextPivot.y - pivot.y, z: nextPivot.z - pivot.z }, rotation: { x: roundAngle(result.x * 180 / Math.PI), y: roundAngle(result.y * 180 / Math.PI), z: roundAngle(result.z * 180 / Math.PI) } }
   })
 }
 

@@ -2,6 +2,7 @@ import type { ThreeEvent } from '@react-three/fiber'
 import { describe, expect, it, vi } from 'vitest'
 import { at, board } from '../test/placementFixtures'
 import { PartMesh } from './PartMesh'
+import { RotationEdgeHandles } from './RotationEdgeHandles'
 
 describe('part mesh selection', () => {
   it('forwards modifier clicks and stops propagation', () => {
@@ -15,5 +16,29 @@ describe('part mesh selection', () => {
     click({ stopPropagation, ctrlKey: false, shiftKey: true } as unknown as ThreeEvent<MouseEvent>)
     expect(onSelect.mock.calls).toEqual([['board', false], ['board', true], ['board', true]])
     expect(stopPropagation).toHaveBeenCalledTimes(3)
+  })
+
+  it('renders edge-rotated geometry around the physical pivot', () => {
+    const part = { ...board('door', at(100, 200, 300), 400, 600, 18),
+      rotationEdge: { axis: 'y', first: 'max', second: 'max' } as const, edgeRotationAngle: 90 }
+    const mesh = PartMesh({ part, selected: true })
+    expect(mesh.props.position).toEqual([0.3, 0.2, 0.309])
+    const rotated = mesh.props.children
+    expect(rotated.props.quaternion).toBeDefined()
+    expect(rotated.props.children.props.position[0]).toBeCloseTo(-0.2)
+    expect(rotated.props.children.props.position[1]).toBeCloseTo(0)
+    expect(rotated.props.children.props.position[2]).toBeCloseTo(-0.009)
+  })
+
+  it('offers twelve clickable edge handles in rotation mode', () => {
+    const part = board('door', at(0, 100, 0), 120, 180, 18)
+    const onSelect = vi.fn()
+    const handles = RotationEdgeHandles({ part, onSelect })
+    expect(handles.props.children).toHaveLength(12)
+    const click = handles.props.children[0].props.onClick
+    const stopPropagation = vi.fn()
+    click({ stopPropagation })
+    expect(stopPropagation).toHaveBeenCalledOnce()
+    expect(onSelect).toHaveBeenCalledWith({ axis: 'x', first: 'min', second: 'min' })
   })
 })

@@ -1,6 +1,7 @@
-import { Euler, Quaternion } from 'three'
+import { Euler, Quaternion, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
 import { partAabb } from '../geometry/aabb'
+import { getPartOrientation, getPartPivotWorld } from './rotation'
 import { moveGroup, rotateGroup, scaleGroup } from './groupTransforms'
 import { isProjectV2 } from './migrateProject'
 import type { FurnitureProjectV2, PartV2 } from './types'
@@ -50,6 +51,23 @@ describe('group transforms', () => {
     const actual = new Quaternion().setFromEuler(new Euler(a.rotation!.x * Math.PI / 180, a.rotation!.y * Math.PI / 180, a.rotation!.z * Math.PI / 180))
     expect(Math.abs(actual.dot(expected))).toBeCloseTo(1)
     expect(isProjectV2(rotated)).toBe(true)
+  })
+
+  it('keeps a selected edge pivot on the expected group orbit', () => {
+    const { project } = fixture()
+    const edge = { axis: 'y', first: 'max', second: 'max' } as const
+    project.looseParts[0] = { ...project.looseParts[0], rotationEdge: edge, edgeRotationAngle: 90 }
+    const selected = [{ type: 'part', partId: 'c' }, { type: 'part', partId: 'd' }] as const
+    const beforeBounds = selected.map(({ partId }) => partAabb(project.looseParts.find((part) => part.id === partId)!))
+    const min = new Vector3(...(['x', 'y', 'z'] as const).map((axis) => Math.min(...beforeBounds.map((box) => box.min[axis]))) as [number, number, number])
+    const max = new Vector3(...(['x', 'y', 'z'] as const).map((axis) => Math.max(...beforeBounds.map((box) => box.max[axis]))) as [number, number, number])
+    const center = min.add(max).multiplyScalar(0.5)
+    const before = getPartPivotWorld(project.looseParts[0])
+    const expected = new Vector3(before.x, before.y, before.z).sub(center).applyAxisAngle(new Vector3(0, 0, 1), Math.PI / 2).add(center)
+    const rotated = rotateGroup(project, selected, { x: 0, y: 0, z: 90 }).looseParts[0]
+    const actual = getPartPivotWorld(rotated)
+    expect(new Vector3(actual.x, actual.y, actual.z).distanceTo(expected)).toBeLessThan(1e-6)
+    expect(getPartOrientation(rotated).dot(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI / 2).multiply(getPartOrientation(project.looseParts[0])))).toBeCloseTo(1)
   })
 
   it('uniformly scales finished banding and positions about the world bounds center', () => {

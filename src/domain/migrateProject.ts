@@ -49,7 +49,7 @@ function isLegacyPart(value: unknown): value is Part {
 }
 
 function hasValidRotatedBounds(part: PartV2, offset?: Position): boolean {
-  if (!part.rotation) return true
+  if (!part.rotation && !part.rotationEdge) return true
   try {
     partAabb(part, offset)
     return true
@@ -69,6 +69,11 @@ export function isPartV2(value: unknown): value is PartV2 {
   const { role, localPosition, thicknessAxis, edgeBanding } = part
   return isNonBlank(role) && isFinitePosition(localPosition) && axes.includes(thicknessAxis)
     && (part.rotation === undefined || isFinitePosition(part.rotation))
+    && (part.rotationEdge === undefined || (isRecord(part.rotationEdge)
+      && axes.includes(part.rotationEdge.axis as Axis)
+      && (part.rotationEdge.first === 'min' || part.rotationEdge.first === 'max')
+      && (part.rotationEdge.second === 'min' || part.rotationEdge.second === 'max')))
+    && (part.edgeRotationAngle === undefined || (part.rotationEdge !== undefined && Number.isFinite(part.edgeRotationAngle)))
     && (part.materialThicknessOverride === undefined || part.materialThicknessOverride === true)
     && isRecord(edgeBanding) && isArrayOf(edgeBanding.sides, isEdgeBandingSide)
     && new Set(edgeBanding.sides).size === edgeBanding.sides.length
