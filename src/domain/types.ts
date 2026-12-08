@@ -46,6 +46,7 @@ export interface EdgeBanding {
 export interface PartV2 extends Omit<Part, 'position'> {
   role: string
   localPosition: Position
+  rotation?: Position
   thicknessAxis: Axis
   edgeBanding: EdgeBanding
   materialThicknessOverride?: true

@@ -7,6 +7,7 @@ import type { CabinetFacadeKind, CabinetOpening, FurnitureProject, FurnitureProj
 import { generateCabinetFacadeParts } from '../domain/templates/cabinetFacades'
 import { addUnit, duplicateUnit, projectEntityIds, removeUnit, reserveId } from '../domain/units'
 import { findSafeCorrection, type CorrectionResult } from '../geometry/autoCorrect'
+import { partAabb } from '../geometry/aabb'
 import { analyzePlacement } from '../geometry/relations'
 import type { FaceCandidate } from '../geometry/snapping'
 import { instantiateCustomTemplate } from '../templates/customTemplates'
@@ -17,11 +18,14 @@ import { createBoard, materials } from './factories'
 import { emptyHistory, recordChange, redo, undo, type DocumentSnapshot, type History } from './history'
 
 export type PreviewToken = symbol
-export type PointerTransform = 'move' | 'resize'
+export type PointerTransform = 'move' | 'resize' | 'rotate'
 type CollisionCorrectionResult = CorrectionResult
   | { kind: 'unavailable'; reason: 'stale-warning' | 'preview-active' }
 
 interface EditorState extends DocumentSnapshot {
+  selectedParts: readonly PartSelection[]
+  togglePart: (id: string, unitId?: string) => void
+  transformGroup: (transform: (project: FurnitureProjectV2, parts: readonly PartSelection[]) => FurnitureProjectV2, token?: PreviewToken) => boolean
   error: string | null
   documentRevision: number
   discardNumericDrafts: () => void
@@ -59,7 +63,7 @@ interface EditorState extends DocumentSnapshot {
   removeCabinetFacade: (unitId: string, moduleId: string) => void
   selectUnit: (unitId: string | null) => void
   selectPart: (id: string | null, unitId?: string) => void
-  updateSelected: (patch: Partial<Omit<PartV2, 'id' | 'role' | 'materialThicknessOverride'>>, token?: PreviewToken) => void
+  updateSelected: (patch: Partial<Omit<PartV2, 'id' | 'role' | 'materialThicknessOverride'>>, token?: PreviewToken) => boolean
   deleteSelected: () => void
   setSelectedMaterial: (materialId: string) => void
   replaceProject: (project: FurnitureProject | FurnitureProjectV2) => void
@@ -123,6 +127,7 @@ function resetDocument(state: EditorState, project: FurnitureProjectV2): Partial
   return {
     project,
     selection: null,
+    selectedParts: [],
     error: null,
     documentRevision: state.documentRevision + 1,
     history: emptyHistory,
@@ -140,6 +145,8 @@ function partMoved(previous: PartV2 | undefined, next: PartV2): boolean {
 }
 
 function validateEditedBounds(previous: FurnitureProjectV2, project: FurnitureProjectV2): void {
+  for (const part of project.looseParts) if (part.rotation) partAabb(part)
+  for (const unit of project.units) for (const part of unit.parts) if (part.rotation) partAabb(part, unit.position)
   const badLoosePart = project.looseParts.some((part, index) => {
     const before = previous.looseParts[index]
     return part !== before && (!hasValidFinishedPartBounds(part)
@@ -194,6 +201,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         accepted = true
         return {
           ...after, error: null, preview: null, history,
+          selectedParts: update.selection === undefined ? state.selectedParts : selection?.type === 'part' ? [selection] : [],
           documentRevision: revisionAfterEdit(state, history !== state.history),
         }
       } catch (error) {
@@ -209,8 +217,12 @@ export const useEditorStore = create<EditorState>((set, get) => {
     const result = direction(state.history)
     const restored = result?.snapshot ?? state.preview
     if (!restored) return state
+    const restoredSelection = restored.selection
     return {
       ...snapshot(restored),
+      selectedParts: restoredSelection?.type === 'part' && state.selectedParts.some((part) => part.partId === restoredSelection.partId && part.unitId === restoredSelection.unitId)
+        ? state.selectedParts.filter((part) => getSelectedPart(restored.project, part))
+        : restored.selection?.type === 'part' ? [restored.selection] : [],
       history: result?.history ?? state.history,
       preview: null,
       error: null,
@@ -220,8 +232,9 @@ export const useEditorStore = create<EditorState>((set, get) => {
 
   const select = (resolve: (project: FurnitureProjectV2) => Selection) => set((state) => {
     const before = snapshot(state.preview ?? state)
+    const selection = resolve(before.project)
     return {
-      ...before, selection: resolve(before.project), preview: null,
+      ...before, selection, selectedParts: selection?.type === 'part' ? [selection] : [], preview: null,
       documentRevision: revisionAfterEdit(state),
     }
   })
@@ -238,6 +251,17 @@ export const useEditorStore = create<EditorState>((set, get) => {
   return {
     project: emptyProject(),
     selection: null,
+    selectedParts: [],
+    togglePart: (partId, unitId) => set((state) => {
+      const before = snapshot(state.preview ?? state)
+      if (!getParts(before.project, unitId).some((part) => part.id === partId)) return state
+      const selectedParts = state.selectedParts.filter((item) => item.partId !== partId || item.unitId !== unitId)
+      if (selectedParts.length === state.selectedParts.length) selectedParts.push({ type: 'part', partId, ...(unitId === undefined ? {} : { unitId }) })
+      return { ...before, selectedParts, selection: selectedParts.at(-1) ?? null, preview: null, documentRevision: revisionAfterEdit(state) }
+    }),
+    transformGroup: (transform, token) => perform((state) => ({
+      project: transform(token === undefined ? state.project : state.preview?.project ?? state.project, state.selectedParts),
+    }), 'Не вдалося змінити групу деталей', token),
     error: null,
     documentRevision: 0,
     discardNumericDrafts: () => set(({ documentRevision }) => ({ documentRevision: documentRevision + 1 })),
@@ -263,8 +287,9 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const { project, selection } = state
       const changed = project !== before.project
       const { hasChangedGeometry } = state.preview
+      const tracked = state.selectedParts.length > 1 ? [...state.selectedParts, ...before.collisionSelections] : before.collisionSelections
       const collisionSelections = changed || hasChangedGeometry
-        ? unresolvedCollisions(project, before.collisionSelections, hasChangedGeometry ? selection : null)
+        ? unresolvedCollisions(project, tracked, hasChangedGeometry ? selection : null)
         : before.collisionSelections
       const history = recordChange(state.history, before, { project, selection, collisionSelections })
       return {

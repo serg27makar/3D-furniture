@@ -59,6 +59,41 @@ describe('exact part relations', () => {
 })
 
 describe('placement analysis', () => {
+  it('distinguishes overlapping envelopes from rotated finished boxes', () => {
+    const moving = { ...board('moving', at(0, 0, 0), 100, 10, 10), rotation: at(0, 0, 45) }
+    const target = { ...board('target', at(-10, 10, 0), 100, 10, 10), rotation: at(0, 0, 45) }
+    expect(analyzePlacement(project([moving, target]), pickPart('moving'))).toEqual([])
+    expect(analyzePlacement(project([moving, { ...target, localPosition: at(-6, 6, 0) }]), pickPart('moving')))
+      .toMatchObject([{ relation: { kind: 'interference' } }])
+  })
+
+  it('rotates asymmetric edge banding with the part', () => {
+    const moving = { ...board('moving', at(0, 0, 0), 100, 10, 10), thicknessAxis: 'z' as const, rotation: at(0, 0, 45) }
+    const target = { ...board('target', at(-8, 8, 0), 100, 10, 10), rotation: at(0, 0, 45) }
+    expect(analyzePlacement(project([moving, target]), pickPart('moving'))).toEqual([])
+    moving.edgeBanding = { sides: ['maxV'], thickness: 2, includedInFinishedSize: false }
+    expect(analyzePlacement(project([moving, target]), pickPart('moving')))
+      .toMatchObject([{ relation: { kind: 'interference' } }])
+  })
+
+  it('uses the oriented distance for clearance and detects rotated contact', () => {
+    const moving = { ...board('moving', at(0, 0, 0), 100, 10, 10), rotation: at(0, 0, 45) }
+    const other = (distance: number) => ({ ...board('target', at(-distance / Math.SQRT2, distance / Math.SQRT2, 0), 100, 10, 10), rotation: at(0, 0, 45) })
+    expect(analyzePlacement(project([moving, other(10)]), pickPart('moving'))[0].relation.kind).toBe('contact')
+    const scene = project([moving, other(12)])
+    expect(analyzePlacement(scene, pickPart('moving'), { maxGap: 1.99 })).toEqual([])
+    const relation = analyzePlacement(scene, pickPart('moving'), { maxGap: 2.01 })[0].relation
+    expect(relation.kind).toBe('gap')
+    if (relation.kind === 'gap') expect(relation.gap.distance).toBeCloseTo(2)
+  })
+
+  it('handles arbitrary 3D rotations and translated unit parts', () => {
+    const panel = { ...board('a', at(10, 20, 30), 80, 10, 20), rotation: at(25, 35, 40) }
+    const other = { ...panel, id: 'b', localPosition: at(110, 220, 330) }
+    const scene = project([other], [unit('u', at(100, 200, 300), [panel])])
+    expect(analyzePlacement(scene, pickPart('a', 'u'))).toMatchObject([{ relation: { kind: 'interference' } }])
+  })
+
   const cabinet = {
     ...addUnit(project(), 'cabinet', { width: 400, height: 600, depth: 300, panelThickness: 18, shelfCount: 0 }).units[0],
     position: at(1000, 20, -500),

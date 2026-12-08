@@ -1,7 +1,10 @@
 import { getFinishedUnitBounds } from '../domain/edgeBanding'
+import { moveGroup, rotateGroup } from '../domain/groupTransforms'
+import { roundAngle } from '../domain/rotation'
 import type { Axis, FurnitureProjectV2, Position, Selection } from '../domain/types'
+import type { PartSelection } from '../domain/transforms'
 import { getSelectedPart, useEditorStore } from '../editor/store'
-import { axes } from '../geometry/aabb'
+import { axes, partAabb } from '../geometry/aabb'
 import { snapTransform, type FaceCandidate } from '../geometry/snapping'
 import { beginTransformPreview, sameFaceSnap } from './transformPreview'
 import { getSceneBox, millimetersToSceneUnits, sceneUnitsToMillimeters, toScenePosition } from './units'
@@ -19,8 +22,21 @@ export interface MoveTarget {
   origin: Position
 }
 
-export function getMoveTarget(project: FurnitureProjectV2, selection: Selection): MoveTarget | undefined {
+export function getMoveTarget(project: FurnitureProjectV2, selection: Selection, selectedParts: readonly PartSelection[] = []): MoveTarget | undefined {
   if (!selection) return
+  if (selectedParts.length > 1) {
+    const min = { x: Infinity, y: Infinity, z: Infinity }
+    const max = { x: -Infinity, y: -Infinity, z: -Infinity }
+    for (const item of selectedParts) {
+      const part = getSelectedPart(project, item)
+      if (!part) return
+      const offset = project.units.find((unit) => unit.id === item.unitId)?.position
+      const bounds = partAabb(part, offset)
+      for (const axis of axes) { min[axis] = Math.min(min[axis], bounds.min[axis]); max[axis] = Math.max(max[axis], bounds.max[axis]) }
+    }
+    const center = { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2, z: (min.z + max.z) / 2 }
+    return { selection, position: center, origin: { x: millimetersToSceneUnits(center.x), y: millimetersToSceneUnits(center.y), z: millimetersToSceneUnits(center.z) } }
+  }
   const owner = project.units.find(({ id }) => id === selection.unitId)
   if (selection.type === 'unit') {
     if (!owner) return
@@ -42,12 +58,19 @@ export function beginMoveDrag(
   const session = beginTransformPreview('move', orbit, onEnd)
   const activeAxes = axes.filter((axis) => handle.includes(axis.toUpperCase()))
   const { selection } = target
+  const group = useEditorStore.getState().selectedParts.length > 1
   let lastPosition = target.position
   let lastSnap: FaceCandidate | undefined
 
   return {
     preview(proxy: Position): Position | undefined {
       if (!session.active) return
+      if (group) {
+        const delta = { x: sceneUnitsToMillimeters(proxy.x - proxyStart.x), y: sceneUnitsToMillimeters(proxy.y - proxyStart.y), z: sceneUnitsToMillimeters(proxy.z - proxyStart.z) }
+        for (const axis of axes) if (!activeAxes.includes(axis)) delta[axis] = 0
+        if (!session.apply((state, token) => state.transformGroup((project, parts) => moveGroup(project, parts, delta), token))) return
+        return { x: target.origin.x + millimetersToSceneUnits(delta.x), y: target.origin.y + millimetersToSceneUnits(delta.y), z: target.origin.z + millimetersToSceneUnits(delta.z) }
+      }
       const { transform, snap } = snapTransform(session.startProject, selection, {
         type: 'move', axes: activeAxes, delta: {
           x: sceneUnitsToMillimeters(proxy.x - proxyStart.x),
@@ -75,6 +98,28 @@ export function beginMoveDrag(
         x: target.origin.x + millimetersToSceneUnits(position.x - target.position.x),
         y: target.origin.y + millimetersToSceneUnits(position.y - target.position.y),
         z: target.origin.z + millimetersToSceneUnits(position.z - target.position.z),
+      }
+    },
+    commit: session.commit,
+    cancel: session.cancel,
+  }
+}
+
+export function beginRotateDrag(orbit: { enabled: boolean } | null, onEnd?: (committed: boolean) => void) {
+  const session = beginTransformPreview('rotate', orbit, onEnd)
+  const selection = useEditorStore.getState().selection
+  const group = useEditorStore.getState().selectedParts.length > 1
+  const initial = group ? { x: 0, y: 0, z: 0 } : getSelectedPart(session.startProject, selection)?.rotation ?? { x: 0, y: 0, z: 0 }
+  let last = initial
+  return {
+    preview(rotation: Position) {
+      if (!session.active || selection?.type !== 'part') return
+      const degrees = { x: roundAngle(rotation.x * 180 / Math.PI), y: roundAngle(rotation.y * 180 / Math.PI), z: roundAngle(rotation.z * 180 / Math.PI) }
+      if (axes.some((axis) => Math.abs(degrees[axis] - last[axis]) > 1e-8)) {
+        if (!session.apply((state, token) => group
+          ? state.transformGroup((project, parts) => rotateGroup(project, parts, degrees), token)
+          : state.updateSelected({ rotation: degrees }, token))) return
+        last = degrees
       }
     },
     commit: session.commit,
