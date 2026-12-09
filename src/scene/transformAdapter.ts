@@ -132,7 +132,8 @@ export function beginRotateDrag(orbit: { enabled: boolean } | null, onEnd?: (com
       if (edge && base && quaternion) {
         const relative = base.clone().invert().multiply(quaternion)
         const component = relative[edge.axis]
-        const angle = roundAngle(2 * Math.atan2(component, relative.w) * 180 / Math.PI)
+        const wrapped = 2 * Math.atan2(component, relative.w) * 180 / Math.PI
+        const angle = roundAngle(wrapped + 360 * Math.round((lastEdgeAngle - wrapped) / 360))
         if (angle !== lastEdgeAngle) {
           if (!session.apply((state, token) => state.updateSelected({ edgeRotationAngle: angle }, token))) return
           lastEdgeAngle = angle

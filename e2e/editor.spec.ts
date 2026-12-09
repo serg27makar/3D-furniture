@@ -26,6 +26,39 @@ test('keeps an edge hinge and its numeric opening angle through undo and project
   expect(reopened.looseParts[0].edgeRotationAngle).toBe(85)
 })
 
+test('selects a door hinge by clicking its highlighted edge in the 3D scene', async ({ page }) => {
+  const panel = {
+    id: 'door', name: 'Дверцята', role: 'door', kind: 'panel', thicknessAxis: 'z',
+    localPosition: { x: 0, y: 450, z: 0 }, dimensions: { width: 400, height: 600, depth: 18 },
+    material: { id: 'oak-18', name: 'Дуб', color: '#b88b60', thickness: 18 },
+    edgeBanding: { sides: [], thickness: 1, includedInFinishedSize: false },
+  }
+  await page.goto('/')
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'hinge.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ version: 2, name: 'Шафа', units: [], looseParts: [panel] })),
+  })
+  await page.getByRole('button', { name: 'Дверцята', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Дверцята', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: 'Обертання', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Обертання', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  const movePointer = await resizeViewport(page)
+  await movePointer(-0.19, 0.55, 0.009, 1)
+  await page.mouse.down()
+  await page.mouse.up()
+  await expect(page.getByRole('combobox', { name: 'Вісь обертання' })).toHaveValue('y:min:max')
+  const canvas = (await page.locator('.scene canvas').boundingBox())!
+  await page.mouse.move(canvas.x + 270, canvas.y + 334)
+  await page.mouse.down()
+  const dragging = await page.evaluate(async (moduleUrl) => {
+    const { useEditorStore } = await import(moduleUrl) as typeof import('../src/editor/store')
+    return useEditorStore.getState().preview !== null
+  }, '/src/editor/store.ts')
+  expect(dragging).toBe(true)
+  await page.mouse.move(canvas.x + 310, canvas.y + 347, { steps: 8 })
+  await expect(page.getByRole('textbox', { name: 'Кут навколо краю, °' })).not.toHaveValue('0')
+  await page.mouse.up()
+})
+
 async function downloadProject(page: Page) {
   const pending = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Зберегти', exact: true }).click()

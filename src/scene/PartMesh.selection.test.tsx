@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { at, board } from '../test/placementFixtures'
 import { PartMesh } from './PartMesh'
 import { RotationEdgeHandles } from './RotationEdgeHandles'
+import { nearestRotationEdge } from './rotationEdgePicker'
 
 describe('part mesh selection', () => {
   it('forwards modifier clicks and stops propagation', () => {
@@ -40,5 +41,19 @@ describe('part mesh selection', () => {
     click({ stopPropagation })
     expect(stopPropagation).toHaveBeenCalledOnce()
     expect(onSelect).toHaveBeenCalledWith({ axis: 'x', first: 'min', second: 'min' })
+  })
+
+  it('marks the midpoint of the active hinge', () => {
+    const part = { ...board('door', at(0, 100, 0), 120, 180, 18),
+      rotationEdge: { axis: 'y', first: 'min', second: 'max' } as const }
+    const handles = RotationEdgeHandles({ part, onSelect: vi.fn() })
+    expect(handles.props.children).toHaveLength(13)
+    expect(handles.props.children[12].props.position).toEqual([-0.06, 0, 0.009])
+  })
+
+  it('recognizes a click near a front edge even when the panel face gets the ray first', () => {
+    const part = board('door', at(0, 450, 0), 400, 600, 18)
+    expect(nearestRotationEdge(part, at(-194, 80, 9))).toEqual({ axis: 'y', first: 'min', second: 'max' })
+    expect(nearestRotationEdge(part, at(0, 0, 9))).toBeUndefined()
   })
 })

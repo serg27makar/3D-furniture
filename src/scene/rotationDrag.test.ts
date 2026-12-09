@@ -66,3 +66,15 @@ it('puts the rotate gizmo on the selected edge of a unit part', () => {
       rotationEdge: { axis: 'y', first: 'max', second: 'max' } }] }]
   expect(getRotationOrigin(p, { type: 'part', unitId: 'unit', partId: 'door' })).toEqual({ x: 1.3, y: 0.2, z: 0.509 })
 })
+
+it('keeps full turns when mouse rotation follows a typed hinge angle', () => {
+  const state = useEditorStore.getState
+  const edge = { axis: 'y', first: 'min', second: 'max' } as const
+  state().replaceProject(project([{ ...board('door', at(0, 100, 0), 120, 180, 18), rotationEdge: edge, edgeRotationAngle: 450 }]))
+  state().selectPart('door')
+  const drag = beginRotateDrag(null)
+  const quaternion = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), 91 * Math.PI / 180)
+  drag.preview(new Euler().setFromQuaternion(quaternion), quaternion)
+  expect(state().project.looseParts[0].edgeRotationAngle).toBe(451)
+  drag.commit()
+})

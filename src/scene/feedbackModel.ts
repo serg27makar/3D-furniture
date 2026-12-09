@@ -1,9 +1,9 @@
-import { Euler, Vector3 } from 'three'
-import { getFinishedPartBounds } from '../domain/edgeBanding'
+import { Vector3 } from 'three'
 import type { FurnitureProjectV2, Position, Selection } from '../domain/types'
 import { axes, roundoff, type Aabb } from '../geometry/aabb'
 import type { PlacementRelation } from '../geometry/relations'
 import type { FaceCandidate } from '../geometry/snapping'
+import { partObb } from '../geometry/obb'
 
 interface FeedbackLabel {
   color: string
@@ -93,22 +93,20 @@ export function intersectionVertices(project: FurnitureProjectV2, pair: PartPair
   }
   const boxes = [find(pair.moving), find(pair.target)]
   if (boxes.some((box) => !box)) return []
-  if (boxes.every((box) => !box!.part.rotation || axes.every((axis) => box!.part.rotation![axis] % 360 === 0))) return
+  if (boxes.every((box) => (!box!.part.rotation || axes.every((axis) => box!.part.rotation![axis] % 360 === 0))
+    && (box!.part.edgeRotationAngle ?? 0) % 360 === 0)) return
 
   const anchor = new Vector3().copy(boxes[0]!.part.localPosition).add(new Vector3().copy(boxes[0]!.offset))
   const planes: { normal: Vector3; distance: number }[] = []
   for (const box of boxes) {
     const { part, offset } = box!
-    const bounds = getFinishedPartBounds(part)
-    const rotation = part.rotation ?? { x: 0, y: 0, z: 0 }
-    const euler = new Euler(...axes.map((axis) => (rotation[axis] % 360) * Math.PI / 180) as [number, number, number])
-    const origin = new Vector3().copy(part.localPosition).add(new Vector3().copy(offset)).sub(anchor)
-    for (const axis of axes) {
-      const direction = new Vector3(axis === 'x' ? 1 : 0, axis === 'y' ? 1 : 0, axis === 'z' ? 1 : 0).applyEuler(euler)
+    const obb = partObb(part, offset)
+    for (const [index] of axes.entries()) {
+      const direction = obb.directions[index]
       for (const side of ['min', 'max'] as const) {
         const sign = side === 'max' ? 1 : -1
         const normal = direction.clone().multiplyScalar(sign)
-        planes.push({ normal, distance: normal.dot(origin) + sign * (bounds[side][axis] - part.localPosition[axis]) })
+        planes.push({ normal, distance: normal.dot(obb.center.clone().sub(anchor)) + obb.half[index] })
       }
     }
   }

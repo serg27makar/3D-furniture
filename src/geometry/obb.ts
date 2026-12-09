@@ -1,5 +1,6 @@
-import { Euler, Vector3 } from 'three'
+import { Vector3 } from 'three'
 import { getFinishedPartBounds } from '../domain/edgeBanding'
+import { getPartOrientation, getPivotOffset } from '../domain/rotation'
 import type { PartV2, Position } from '../domain/types'
 import { axes, roundoff } from './aabb'
 import type { Aabb } from './aabb'
@@ -12,11 +13,12 @@ interface Obb {
 
 export function partObb(part: PartV2, offset: Position): Obb {
   const bounds = getFinishedPartBounds(part)
-  const rotation = new Euler(...axes.map((axis) => ((part.rotation?.[axis] ?? 0) % 360) * Math.PI / 180) as [number, number, number])
-  const directions = [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)].map((v) => v.applyEuler(rotation))
+  const rotation = getPartOrientation(part)
+  const pivot = getPivotOffset(part)
+  const directions = [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)].map((v) => v.applyQuaternion(rotation))
   const center = new Vector3(...axes.map((axis) => (bounds.min[axis] - part.localPosition[axis]) / 2
-    + (bounds.max[axis] - part.localPosition[axis]) / 2) as [number, number, number]).applyEuler(rotation)
-  center.add(new Vector3(part.localPosition.x + offset.x, part.localPosition.y + offset.y, part.localPosition.z + offset.z))
+    + (bounds.max[axis] - part.localPosition[axis]) / 2 - pivot[axis]) as [number, number, number]).applyQuaternion(rotation)
+  center.add(new Vector3(part.localPosition.x + pivot.x + offset.x, part.localPosition.y + pivot.y + offset.y, part.localPosition.z + pivot.z + offset.z))
   return { center, directions, half: axes.map((axis) => (bounds.max[axis] - bounds.min[axis]) / 2) }
 }
 

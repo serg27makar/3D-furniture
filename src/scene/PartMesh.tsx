@@ -3,9 +3,10 @@ import { Edges } from '@react-three/drei'
 import { Color } from 'three'
 import type { PartV2, RotationEdge } from '../domain/types'
 import { getPartOrientation, getPartPivotWorld, getPivotOffset } from '../domain/rotation'
-import { millimetersToSceneUnits, toScenePosition } from './units'
+import { millimetersToSceneUnits, sceneUnitsToMillimeters, toScenePosition } from './units'
 import { getPartAppearance, getPartRenderLayout } from './partAppearance'
 import { RotationEdgeHandles } from './RotationEdgeHandles'
+import { nearestRotationEdge } from './rotationEdgePicker'
 
 interface PartMeshProps {
   part: PartV2
@@ -22,12 +23,17 @@ export function PartMesh({ part, selected, onSelect, onSelectRotationEdge }: Par
   const outline = <Edges threshold={15} scale={appearance.edgeScale} color={appearance.edgeColor} lineWidth={appearance.edgeWidth} raycast={() => null} />
   const handleClick = (event: ThreeEvent<MouseEvent>) => {
     event.stopPropagation()
+    if (onSelectRotationEdge && event.object?.parent && event.point) {
+      const point = event.object.parent.worldToLocal(event.point.clone())
+      const edge = nearestRotationEdge(part, { x: sceneUnitsToMillimeters(point.x), y: sceneUnitsToMillimeters(point.y), z: sceneUnitsToMillimeters(point.z) })
+      if (edge) return onSelectRotationEdge(edge)
+    }
     onSelect?.(part.id, event.ctrlKey || event.shiftKey)
   }
   const pivot = getPivotOffset(part)
   const worldPivot = getPartPivotWorld(part)
   return (
-    <group position={toScenePosition(worldPivot)} onClick={onSelect ? handleClick : undefined}>
+    <group name={`rotation-part-${part.id}`} position={toScenePosition(worldPivot)} onClick={onSelect ? handleClick : undefined}>
       <group quaternion={getPartOrientation(part)}>
         <group position={toScenePosition({ x: -pivot.x, y: -pivot.y, z: -pivot.z })}>
       <mesh position={toScenePosition(raw.center)} castShadow receiveShadow>

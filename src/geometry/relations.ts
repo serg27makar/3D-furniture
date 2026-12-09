@@ -92,7 +92,8 @@ export function analyzePlacement(
       let relation = compareAabbs(source.bounds, target.bounds)
       const a = geometry.get(key(source))!
       const b = geometry.get(key(target))!
-      const rotated = (part: typeof a.part) => part.rotation && axes.some((axis) => part.rotation![axis] % 90 !== 0)
+      const rotated = (part: typeof a.part) => (part.rotation && axes.some((axis) => part.rotation![axis] % 90 !== 0))
+        || (part.edgeRotationAngle ?? 0) % 90 !== 0
       if (rotated(a.part) || rotated(b.part)) {
         const exact = compareObbs(partObb(a.part, a.offset), partObb(b.part, b.offset), source.bounds, target.bounds)
         if (exact.kind === 'gap') {

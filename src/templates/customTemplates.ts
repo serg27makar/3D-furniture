@@ -41,6 +41,8 @@ function copyTemplatePart(part: TemplatePart): Omit<PartV2, 'id'> {
     role,
     localPosition: { x, y, z },
     ...(part.rotation && { rotation: { ...part.rotation } }),
+    ...(part.rotationEdge && { rotationEdge: { ...part.rotationEdge } }),
+    ...(part.edgeRotationAngle !== undefined && { edgeRotationAngle: part.edgeRotationAngle }),
     dimensions: { width, height, depth },
     material: { id, name: materialName, color, thickness: materialThickness },
     thicknessAxis,
@@ -56,6 +58,7 @@ function readPart(value: unknown): TemplatePart {
   Object.freeze(copy.material)
   Object.freeze(copy.localPosition)
   if (copy.rotation) Object.freeze(copy.rotation)
+  if (copy.rotationEdge) Object.freeze(copy.rotationEdge)
   Object.freeze(copy.edgeBanding.sides)
   Object.freeze(copy.edgeBanding)
   return Object.freeze(copy)

@@ -1,8 +1,10 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ComponentRef, type RefObject } from 'react'
 import { TransformControls } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
-import type { Group } from 'three'
+import { Raycaster, Vector2, type Group } from 'three'
 import { useEditorStore } from '../editor/store'
+import { nearestRotationEdge } from './rotationEdgePicker'
+import { sceneUnitsToMillimeters } from './units'
 import { beginMoveDrag, beginRotateDrag, getMoveTarget, getRotationOrigin, isMoveHandle } from './transformAdapter'
 
 interface MoveGizmoProps {
@@ -29,6 +31,9 @@ function restorePointerInput(canvas: HTMLCanvasElement, { pointerId, touchAction
 
 export function MoveGizmo({ proxy, mode, orbit, edgeAxis }: MoveGizmoProps) {
   const canvas = useThree((state) => state.gl.domElement)
+  const camera = useThree((state) => state.camera)
+  const scene = useThree((state) => state.scene)
+  const edgePicker = useRef(new Raycaster())
   const pending = useRef<{ event: PointerEvent; touchAction: string } | null>(null)
   const drag = useRef<OwnedDrag | null>(null)
   const consumeClick = useRef<number | null>(null)
@@ -38,6 +43,33 @@ export function MoveGizmo({ proxy, mode, orbit, edgeAxis }: MoveGizmoProps) {
   useLayoutEffect(() => {
     const { ownerDocument } = canvas
     const captureDown = (event: PointerEvent) => {
+      if (mode === 'rotate' && event.isPrimary && event.button === primaryButton && !drag.current) {
+        const { project, selection, selectedParts, setSelectedRotationEdge } = useEditorStore.getState()
+        if (selection?.type === 'part' && selectedParts.length <= 1) {
+          const part = selection.unitId === undefined
+            ? project.looseParts.find((item) => item.id === selection.partId)
+            : project.units.find((unit) => unit.id === selection.unitId)?.parts.find((item) => item.id === selection.partId)
+          const root = scene.getObjectByName(`rotation-part-${selection.partId}`)
+          if (part && root) {
+            const rect = canvas.getBoundingClientRect()
+            const pointer = new Vector2(2 * (event.clientX - rect.left) / rect.width - 1, 1 - 2 * (event.clientY - rect.top) / rect.height)
+            edgePicker.current.setFromCamera(pointer, camera)
+            for (const hit of edgePicker.current.intersectObject(root, true)) {
+              const local = hit.object.parent?.worldToLocal(hit.point.clone())
+              if (!local) continue
+              const edge = nearestRotationEdge(part, {
+                x: sceneUnitsToMillimeters(local.x), y: sceneUnitsToMillimeters(local.y), z: sceneUnitsToMillimeters(local.z),
+              })
+              if (!edge) continue
+              setSelectedRotationEdge(edge)
+              consumeClick.current = event.pointerId
+              event.preventDefault()
+              event.stopImmediatePropagation()
+              return
+            }
+          }
+        }
+      }
       if (drag.current) {
         event.stopImmediatePropagation()
         return
@@ -100,7 +132,7 @@ export function MoveGizmo({ proxy, mode, orbit, edgeAxis }: MoveGizmoProps) {
       ownerDocument.defaultView?.removeEventListener('keydown', escape)
       ownerDocument.defaultView?.removeEventListener('blur', cancel)
     }
-  }, [canvas])
+  }, [canvas, camera, scene, mode])
 
   useLayoutEffect(() => {
     if (!mode) return

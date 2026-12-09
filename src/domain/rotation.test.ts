@@ -6,6 +6,13 @@ import { useEditorStore } from '../editor/store'
 import { project } from '../test/placementFixtures'
 import { parseProjectV2, serializeProject } from '../persistence/projectFile'
 import { isPartV2 } from './migrateProject'
+import { createCustomTemplateSnapshot, instantiateCustomTemplate } from '../templates/customTemplates'
+import { unit } from '../test/placementFixtures'
+import { pickPart } from '../test/placementFixtures'
+import { analyzePlacement } from '../geometry/relations'
+import { partObb } from '../geometry/obb'
+import { intersectionVertices } from '../scene/feedbackModel'
+import { getResizeCage } from '../scene/resizeAdapter'
 import type { PartV2 } from './types'
 import { changePartPivot, getPartOrientation, getPivotOffset, rotationEdges } from './rotation'
 
@@ -77,5 +84,38 @@ describe('part rotation edge', () => {
     expect(state().project.looseParts[0].rotationEdge).toBeUndefined()
     state().redo()
     expect(state().project.looseParts[0].rotationEdge).toEqual(edge)
+  })
+
+  it('keeps a hinge and its angle when a custom template is saved and reused', () => {
+    const edge = { axis: 'y', first: 'min', second: 'max' } as const
+    const source = { ...part, rotationEdge: edge, edgeRotationAngle: 75 }
+    const template = createCustomTemplateSnapshot('Моя шафа', unit('Cabinet', at(0, 0, 0), [source]))
+    const reused = instantiateCustomTemplate(project([]), template).units[0].parts[0]
+    expect(reused.rotationEdge).toEqual(edge)
+    expect(reused.edgeRotationAngle).toBe(75)
+  })
+
+  it('tests an opened door against its true oriented volume, not its AABB corner', () => {
+    const hinged = { ...board('door', at(0, 0, 0), 20, 20, 20),
+      rotationEdge: { axis: 'z', first: 'max', second: 'max' } as const, edgeRotationAngle: 45 }
+    const phantom = board('phantom', at(-3, 8, 0), 2, 2, 2)
+    const scene = project([hinged, phantom])
+    const obb = partObb(hinged, at(0, 0, 0))
+    expect(obb.center.x).toBeCloseTo(10)
+    expect(obb.center.y).toBeCloseTo(10 - 10 * Math.SQRT2)
+    expect(analyzePlacement(scene, pickPart('door'))).toEqual([])
+    expect(intersectionVertices(scene, { moving: pickPart('door'), target: pickPart('phantom') })).toEqual([])
+    const actual = project([hinged, board('inside', at(10, -4, 0), 2, 2, 2)])
+    expect(analyzePlacement(actual, pickPart('door')).some(({ relation }) => relation.kind === 'interference')).toBe(true)
+    expect(intersectionVertices(actual, { moving: pickPart('door'), target: pickPart('inside') })).toHaveLength(8)
+  })
+
+  it('hides world-aligned resize handles for an opened part and its unit', () => {
+    const hinged = { ...board('door', at(0, 0, 0), 20, 20, 20),
+      rotationEdge: { axis: 'z', first: 'max', second: 'max' } as const, edgeRotationAngle: 45 }
+    expect(getResizeCage(project([hinged]), pickPart('door'))).toBeUndefined()
+    const withUnit = project([])
+    withUnit.units = [unit('Cabinet', at(0, 0, 0), [hinged])]
+    expect(getResizeCage(withUnit, { type: 'unit', unitId: withUnit.units[0].id })).toBeUndefined()
   })
 })
