@@ -22,6 +22,7 @@ export type MaterialTexture = {
   kind: 'builtin' | 'custom'
   id: string
   tileMm: number
+  rotationDeg?: number
   dataUrl?: string
 }
 

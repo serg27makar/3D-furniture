@@ -4,7 +4,7 @@ import { createCustomTemplateSnapshot, instantiateCustomTemplate } from '../temp
 import { useEditorStore } from '../editor/store'
 
 const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL/nwAAAABJRU5ErkJggg=='
-const texture = { kind: 'custom' as const, id: 'grain-1', tileMm: 300, dataUrl: image }
+const texture = { kind: 'custom' as const, id: 'grain-1', tileMm: 300, rotationDeg: 90 as const, dataUrl: image }
 
 describe('part textures', () => {
   beforeEach(() => useEditorStore.getState().newProject())
@@ -35,6 +35,8 @@ describe('part textures', () => {
     useEditorStore.getState().addBoard()
     const project = structuredClone(useEditorStore.getState().project)
     project.looseParts[0].material.texture = { kind: 'builtin', id: 'oak-grain', tileMm: -1 }
+    expect(isProjectV2(project)).toBe(false)
+    project.looseParts[0].material.texture = { kind: 'builtin', id: 'oak-grain', tileMm: 300, rotationDeg: 45 }
     expect(isProjectV2(project)).toBe(false)
   })
 

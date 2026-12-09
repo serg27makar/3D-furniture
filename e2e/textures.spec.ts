@@ -13,6 +13,8 @@ test('applies a custom texture and reopens it from a ZIP project', async ({ page
 
   await page.getByLabel('Файл текстури').setInputFiles({ name: 'wood.png', mimeType: 'image/png', buffer: png })
   await expect(page.getByRole('combobox', { name: 'Текстура' })).toHaveValue('custom')
+  await page.getByRole('button', { name: 'Повернути текстуру ліворуч на 90°' }).click()
+  await expect(page.getByText('Напрямок: 90°')).toBeVisible()
   const downloadPromise = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Зберегти' }).click()
   const download = await downloadPromise
@@ -24,7 +26,29 @@ test('applies a custom texture and reopens it from a ZIP project', async ({ page
   await page.locator('input[type="file"][accept*=".zip"]').setInputFiles({ name: 'project.zip', mimeType: 'application/zip', buffer: archive })
   await page.getByRole('button', { name: 'Дошка', exact: true }).click()
   await expect(page.getByRole('combobox', { name: 'Текстура' })).toHaveValue('custom')
+  await expect(page.getByText('Напрямок: 90°')).toBeVisible()
   await expect(page.getByRole('img', { name: 'Перегляд текстури' })).toBeVisible()
+})
+
+test('turns the ready wood texture preview in both directions', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Додати дошку' }).click()
+  await page.getByRole('combobox', { name: 'Текстура' }).selectOption('oak-grain')
+  const preview = page.getByRole('img', { name: 'Перегляд текстури' })
+  await expect(preview.locator('.texture-preview-image')).toHaveAttribute('style', /rotate\(0deg\)/)
+  const canvas = page.locator('.scene canvas')
+  await expect(canvas).toBeVisible()
+  const beforeScene = await canvas.screenshot()
+  await page.getByRole('button', { name: 'Повернути текстуру ліворуч на 90°' }).click()
+  await expect(page.getByText('Напрямок: 90°')).toBeVisible()
+  await expect(preview.locator('.texture-preview-image')).toHaveAttribute('style', /rotate\(-90deg\)/)
+  await expect.poll(async () => Buffer.compare(beforeScene, await canvas.screenshot())).not.toBe(0)
+  await page.getByRole('button', { name: 'Повернути текстуру праворуч на 90°' }).click()
+  await expect(page.getByText('Напрямок: 0°')).toBeVisible()
+  await expect(preview.locator('.texture-preview-image')).toHaveAttribute('style', /rotate\(0deg\)/)
+  await page.getByRole('button', { name: 'Повернути текстуру праворуч на 90°' }).click()
+  await expect(page.getByText('Напрямок: -90°')).toBeVisible()
+  await expect(preview.locator('.texture-preview-image')).toHaveAttribute('style', /rotate\(90deg\)/)
 })
 
 test('still opens a legacy JSON project', async ({ page }) => {

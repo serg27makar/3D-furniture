@@ -10,7 +10,7 @@ describe('portable project archive', () => {
 
   it('stores a shared custom texture once outside project.json and restores it', () => {
     useEditorStore.getState().addBoard()
-    useEditorStore.getState().setSelectedTexture({ kind: 'custom', id: 'oak-1', tileMm: 300, dataUrl: image })
+    useEditorStore.getState().setSelectedTexture({ kind: 'custom', id: 'oak-1', tileMm: 300, rotationDeg: 270, dataUrl: image })
     useEditorStore.getState().duplicateSelectedPart()
     const project = useEditorStore.getState().project
 

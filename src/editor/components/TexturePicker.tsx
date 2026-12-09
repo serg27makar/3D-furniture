@@ -37,6 +37,12 @@ export function TexturePicker({ texture, onChange }: {
   const setError = useEditorStore((state) => state.setError)
   const source = texture && textureSource(texture)
   const selection = texture?.kind === 'custom' ? 'custom' : texture?.id ?? 'none'
+  const storedRotation = texture?.rotationDeg ?? 0
+  const rotation = storedRotation > 180 ? storedRotation - 360 : storedRotation
+  const turn = (delta: number) => {
+    if (!texture) return
+    onChange({ ...texture, rotationDeg: ((texture.rotationDeg ?? 0) + delta + 360) % 360 })
+  }
   const upload = async (file?: File) => {
     if (!file) return
     try {
@@ -54,7 +60,8 @@ export function TexturePicker({ texture, onChange }: {
       <select aria-label="Текстура" value={selection} onChange={(event) => {
         const id = event.currentTarget.value
         if (id === 'none') onChange(undefined)
-        else if (id !== 'custom') onChange({ kind: 'builtin', id, tileMm: texture?.tileMm ?? 300 })
+        else if (id !== 'custom') onChange({ kind: 'builtin', id, tileMm: texture?.tileMm ?? 300,
+          rotationDeg: texture?.rotationDeg ?? 0 })
       }}>
         <option value="none">Без текстури</option>
         {builtinTextures.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
@@ -64,9 +71,18 @@ export function TexturePicker({ texture, onChange }: {
     <input ref={input} className="sr-only" type="file" accept="image/png,image/jpeg,image/webp"
       aria-label="Файл текстури" onChange={(event) => void upload(event.currentTarget.files?.[0])} />
     <button type="button" className="button secondary wide" onClick={() => input.current?.click()}>Завантажити зображення</button>
-    {source && <div className="texture-preview" role="img" aria-label="Перегляд текстури" style={{ backgroundImage: `url(${source})` }} />}
+    {source && <div className="texture-preview" role="img" aria-label="Перегляд текстури">
+      <div className="texture-preview-image" style={{ backgroundImage: `url(${source})`, transform: `rotate(${-rotation}deg)` }} />
+    </div>}
     {texture && <NumberField label="Повтор текстури, мм" value={texture.tileMm} min={1}
       onCommit={(tileMm) => { if (tileMm !== texture.tileMm) onChange({ ...texture, tileMm }) }} />}
+    {texture && <div className="texture-rotation">
+      <span>Напрямок: {rotation}°</span>
+      <div>
+        <button type="button" className="button secondary" aria-label="Повернути текстуру ліворуч на 90°" onClick={() => turn(90)}>↶ 90°</button>
+        <button type="button" className="button secondary" aria-label="Повернути текстуру праворуч на 90°" onClick={() => turn(-90)}>↷ 90°</button>
+      </div>
+    </div>}
     <small>Зображення повторюється за розмірами деталі. До 5 МБ і 4096 × 4096 пікселів.</small>
   </fieldset>
 }

@@ -142,6 +142,24 @@ describe('App', () => {
     expect(useEditorStore.getState().project.looseParts[0].material.texture).toBeUndefined()
   })
 
+  it('turns a texture left and right in quarter turns and supports undo', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: 'Додати дошку' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Текстура' }), 'oak-grain')
+    const left = screen.getByRole('button', { name: 'Повернути текстуру ліворуч на 90°' })
+    const right = screen.getByRole('button', { name: 'Повернути текстуру праворуч на 90°' })
+    await user.click(left)
+    expect(useEditorStore.getState().project.looseParts[0].material.texture?.rotationDeg).toBe(90)
+    await user.click(right)
+    expect(useEditorStore.getState().project.looseParts[0].material.texture?.rotationDeg).toBe(0)
+    await user.click(right)
+    expect(useEditorStore.getState().project.looseParts[0].material.texture?.rotationDeg).toBe(270)
+    expect(screen.getByText('Напрямок: -90°')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Скасувати' }))
+    expect(useEditorStore.getState().project.looseParts[0].material.texture?.rotationDeg).toBe(0)
+  })
+
   it('shows the exact custom material on an imported part and lets the user select the first built-in material', async () => {
     const user = userEvent.setup()
     const store = useEditorStore.getState()

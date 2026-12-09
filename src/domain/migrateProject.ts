@@ -37,6 +37,7 @@ function isPositiveNumber(value: unknown): value is number {
 function isMaterialTexture(value: unknown): boolean {
   if (!isRecord(value)) return false
   if (!isNonBlank(value.id) || !isPositiveNumber(value.tileMm)) return false
+  if (value.rotationDeg !== undefined && ![0, 90, 180, 270].includes(value.rotationDeg as number)) return false
   if (value.kind === 'builtin') return value.dataUrl === undefined
   return value.kind === 'custom' && typeof value.dataUrl === 'string'
     && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value.dataUrl)
