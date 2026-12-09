@@ -33,7 +33,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function copyTemplatePart(part: TemplatePart): Omit<PartV2, 'id'> {
   const { name, kind, role, localPosition: { x, y, z }, thicknessAxis } = part
   const { width, height, depth } = part.dimensions
-  const { id, name: materialName, color, thickness: materialThickness } = part.material
+  const { id, name: materialName, color, thickness: materialThickness, texture } = part.material
   const { sides, thickness, includedInFinishedSize } = part.edgeBanding
   return {
     name,
@@ -44,7 +44,7 @@ function copyTemplatePart(part: TemplatePart): Omit<PartV2, 'id'> {
     ...(part.rotationEdge && { rotationEdge: { ...part.rotationEdge } }),
     ...(part.edgeRotationAngle !== undefined && { edgeRotationAngle: part.edgeRotationAngle }),
     dimensions: { width, height, depth },
-    material: { id, name: materialName, color, thickness: materialThickness },
+    material: { id, name: materialName, color, thickness: materialThickness, ...(texture && { texture: { ...texture } }) },
     thicknessAxis,
     edgeBanding: { sides: [...sides], thickness, includedInFinishedSize },
   }
@@ -56,6 +56,7 @@ function readPart(value: unknown): TemplatePart {
   const copy = copyTemplatePart(part)
   Object.freeze(copy.dimensions)
   Object.freeze(copy.material)
+  if (copy.material.texture) Object.freeze(copy.material.texture)
   Object.freeze(copy.localPosition)
   if (copy.rotation) Object.freeze(copy.rotation)
   if (copy.rotationEdge) Object.freeze(copy.rotationEdge)

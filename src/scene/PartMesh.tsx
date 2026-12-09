@@ -7,6 +7,8 @@ import { millimetersToSceneUnits, sceneUnitsToMillimeters, toScenePosition } fro
 import { getPartAppearance, getPartRenderLayout } from './partAppearance'
 import { RotationEdgeHandles, RotationEdgePreview } from './RotationEdgeHandles'
 import { nearestRotationEdge } from './rotationEdgePicker'
+import { textureSource } from '../textures/catalog'
+import { TextureMaterials } from './TextureMaterials'
 
 interface PartMeshProps {
   part: PartV2
@@ -21,6 +23,8 @@ export function PartMesh({ part, selected, onSelect, onSelectRotationEdge, previ
   const { raw, finished, strips } = getPartRenderLayout(part)
   const hasBanding = strips.length > 0
   const bandColor = hasBanding ? new Color(appearance.materialColor).multiplyScalar(0.78) : undefined
+  const materialTexture = part.material.texture
+  const imageSource = materialTexture && textureSource(materialTexture)
   const outline = <Edges threshold={15} scale={appearance.edgeScale} color={appearance.edgeColor} lineWidth={appearance.edgeWidth} raycast={() => null} />
   const handleClick = (event: ThreeEvent<MouseEvent>) => {
     event.stopPropagation()
@@ -39,7 +43,10 @@ export function PartMesh({ part, selected, onSelect, onSelectRotationEdge, previ
         <group position={toScenePosition({ x: -pivot.x, y: -pivot.y, z: -pivot.z })}>
       <mesh position={toScenePosition(raw.center)} castShadow receiveShadow>
         <boxGeometry args={raw.size.map(millimetersToSceneUnits) as typeof raw.size} />
-        <meshStandardMaterial color={appearance.materialColor} emissive={appearance.emissive} emissiveIntensity={appearance.emissiveIntensity} />
+        {imageSource && materialTexture
+          ? <TextureMaterials source={imageSource} texture={materialTexture} size={raw.size}
+              emissive={appearance.emissive} emissiveIntensity={appearance.emissiveIntensity} />
+          : <meshStandardMaterial color={appearance.materialColor} emissive={appearance.emissive} emissiveIntensity={appearance.emissiveIntensity} />}
         {!hasBanding && outline}
       </mesh>
       {strips.map(({ side, center, size }) => (

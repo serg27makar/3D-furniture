@@ -9,6 +9,7 @@ import { NumberField } from './NumberField'
 import { CabinetContentsControls } from './CabinetContentsControls'
 import { materials } from '../factories'
 import { RotationEdgePicker } from './RotationEdgePicker'
+import { TexturePicker } from './TexturePicker'
 
 function PositionFields({ position, onChange }: { position: Position; onChange: (axis: Axis, value: number) => void }) {
   return (
@@ -124,6 +125,7 @@ export function PropertiesPanel({ onSaveTemplate }: { onSaveTemplate?: SaveTempl
   const duplicate = useEditorStore((state) => state.duplicateSelectedPart)
   const remove = useEditorStore((state) => state.deleteSelected)
   const setMaterial = useEditorStore((state) => state.setSelectedMaterial)
+  const setTexture = useEditorStore((state) => state.setSelectedTexture)
   if (selectedCount > 1) return <GroupProperties count={selectedCount} />
   if (unit) return <UnitProperties key={unit.id} unit={unit} onSaveTemplate={onSaveTemplate} />
   if (!selected) return <aside className="panel properties empty"><div><h2>Властивості</h2><p>Виберіть меблеву одиницю або деталь.</p></div></aside>
@@ -222,6 +224,7 @@ export function PropertiesPanel({ onSaveTemplate }: { onSaveTemplate?: SaveTempl
           </label>
         </div>
       </fieldset>
+      <TexturePicker texture={selected.material.texture} onChange={(texture) => setTexture(texture, selected.id)} />
       <div className="properties-actions">
         <button type="button" className="button secondary wide" onClick={duplicate}>Дублювати деталь</button>
         <button type="button" className="button danger wide" onClick={remove}>Видалити деталь</button>

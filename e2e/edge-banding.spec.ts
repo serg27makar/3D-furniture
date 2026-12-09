@@ -40,7 +40,7 @@ test('bands a board with keyboard and numeric properties, then saves and reopens
   await page.getByRole('button', { name: 'Зберегти' }).click()
   const path = await (await saved).path()
   await page.reload()
-  await page.locator('input[type=file]').setInputFiles(path)
+  await page.locator('input[type=file][accept*=".zip"]').setInputFiles(path)
   await page.getByRole('button', { name: 'Дошка', exact: true }).click()
   await expect(front).toBeChecked()
   await expect(included).toBeChecked()
@@ -51,7 +51,7 @@ test('bands a board with keyboard and numeric properties, then saves and reopens
 for (const { name, initialProject, part, owner, invalidThickness } of bandingOverflowFixtures()) {
   test(`rejects an out-of-range banding edit and import for a ${name}`, async ({ page }) => {
     await page.goto('/')
-    const file = page.locator('input[type=file]')
+    const file = page.locator('input[type=file][accept*=".zip"]')
     const upload = (saved: ReturnType<typeof project>) => file.setInputFiles({
       name: 'banding-range.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(saved)),
     })

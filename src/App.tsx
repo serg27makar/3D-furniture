@@ -4,7 +4,8 @@ import { PropertiesPanel } from './editor/components/PropertiesPanel'
 import { PartsListDialog } from './editor/components/PartsListDialog'
 import { isEditableKeyTarget } from './editor/keyboard'
 import { useEditorStore } from './editor/store'
-import { parseProjectV2, serializeProject } from './persistence/projectFile'
+import { parseProjectV2 } from './persistence/projectFile'
+import { exportProjectArchive, parseProjectArchive, validateProjectImages } from './persistence/projectArchive'
 import type { FurnitureUnit } from './domain/types'
 
 const EditorCanvas = lazy(() => import('./scene/EditorCanvas').then(({ EditorCanvas }) => ({ default: EditorCanvas })))
@@ -50,27 +51,43 @@ export default function App() {
   }, [])
 
   const save = () => {
-    const current = useEditorStore.getState()
-    const committed = current.preview?.project ?? current.project
-    const blob = new Blob([serializeProject(committed)], { type: 'application/json' })
-    const link = document.createElement('a')
-    link.href = URL.createObjectURL(blob)
-    link.download = `${committed.name || 'furniture-project'}.json`
-    link.click()
-    URL.revokeObjectURL(link.href)
+    try {
+      const current = useEditorStore.getState()
+      const committed = current.preview?.project ?? current.project
+      const archive = exportProjectArchive(committed)
+      const blob = new Blob([archive as BlobPart], { type: 'application/zip' })
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(blob)
+      link.download = `${committed.name || 'furniture-project'}.zip`
+      link.click()
+      URL.revokeObjectURL(link.href)
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Не вдалося зберегти проєкт')
+    }
   }
   const openFile = async (file?: File) => {
     if (!file) return
-    const result = parseProjectV2(await file.text())
-    if (result.ok) replaceProject(result.project)
-    else setError(result.message)
+    try {
+      const result = file.name.toLowerCase().endsWith('.json')
+        ? parseProjectV2(await file.text())
+        : parseProjectArchive(new Uint8Array(await file.arrayBuffer()))
+      if (result.ok) {
+        await validateProjectImages(result.project)
+        replaceProject(result.project)
+      }
+      else setError(result.message)
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Не вдалося прочитати файл проєкту')
+    } finally {
+      if (fileInput.current) fileInput.current.value = ''
+    }
   }
   return (
     <div className="app-shell">
       <header className="topbar">
         <div className="brand"><span className="logo">F</span><div><strong>Furniture Studio</strong><small>{project.name}</small></div></div>
         <div className="top-actions">
-          <input ref={fileInput} className="sr-only" type="file" accept="application/json" onChange={(event) => void openFile(event.target.files?.[0])} />
+          <input ref={fileInput} className="sr-only" type="file" accept=".zip,.json,application/zip,application/json" onChange={(event) => void openFile(event.target.files?.[0])} />
           <button type="button" className="button ghost" disabled={history.undoStack.length === 0}
             onPointerDown={prepareHistoryPress} onClick={undo}
             aria-keyshortcuts="Control+Z Meta+Z">Скасувати</button>

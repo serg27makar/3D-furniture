@@ -102,6 +102,9 @@ html,body,#root{height:100%}.app-shell{height:100dvh;min-height:0;grid-template-
 .template-dialog .button:disabled{opacity:.6;cursor:wait}
 .banding-fields .banding-checkbox{display:flex;align-items:center;gap:7px;cursor:pointer}
 .banding-fields .banding-checkbox input{width:auto;margin:0;accent-color:#efa64b;flex:none}
+.texture-fields>label,.texture-fields>.button,.texture-fields>.texture-preview,.texture-fields>small{grid-column:1/-1}
+.texture-preview{height:72px;border:1px solid #414a56;border-radius:8px;background-size:100px 100px;background-repeat:repeat;background-color:#fff}
+.texture-fields>small{color:#8f99a7;font-size:11px;line-height:1.4}
 .banding-thickness,.banding-include{grid-column:1/-1}
 .parts-dialog{width:min(1040px,94vw)}
 .parts-table th,.parts-table td{padding:11px 12px}

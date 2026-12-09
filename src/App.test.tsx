@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { useEditorStore } from './editor/store'
+import { parseProjectArchive } from './persistence/projectArchive'
 
 vi.mock('./scene/EditorCanvas', () => ({ EditorCanvas: () => <div aria-label="3D-сцена" /> }))
 
@@ -92,18 +93,18 @@ describe('App', () => {
     })
     try {
       await user.click(screen.getByRole('button', { name: 'Зберегти' }))
-      expect(download).toHaveBeenCalledWith('Новий проєкт.json')
+      expect(download).toHaveBeenCalledWith('Новий проєкт.zip')
       const [blob] = createObjectURL.mock.calls[0]
-      const saved = await new Promise<string>((resolve, reject) => {
+      const saved = await new Promise<Uint8Array>((resolve, reject) => {
         const reader = new FileReader()
-        reader.onload = () => resolve(String(reader.result))
+        reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer))
         reader.onerror = () => reject(reader.error)
-        reader.readAsText(blob)
+        reader.readAsArrayBuffer(blob)
       })
-      expect(JSON.parse(saved)).toEqual(store.project)
+      expect(parseProjectArchive(saved)).toEqual({ ok: true, project: store.project })
       expect(useEditorStore.getState().project.units[0].position.x).toBe(50)
       act(() => store.cancelPreview(token))
-      expect(useEditorStore.getState().project).toEqual(JSON.parse(saved))
+      expect(useEditorStore.getState().project).toEqual(store.project)
     } finally {
       click.mockRestore()
       vi.unstubAllGlobals()
@@ -129,6 +130,16 @@ describe('App', () => {
     expect(useEditorStore.getState().project.looseParts[0].material.name).toBe('Фанера березова')
     await user.click(screen.getByRole('button', { name: 'Новий проєкт' }))
     expect(useEditorStore.getState().project.looseParts).toHaveLength(0)
+  })
+
+  it('applies a ready texture to the selected board and clears it', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: 'Додати дошку' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Текстура' }), 'oak-grain')
+    expect(useEditorStore.getState().project.looseParts[0].material.texture).toMatchObject({ kind: 'builtin', id: 'oak-grain' })
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Текстура' }), 'none')
+    expect(useEditorStore.getState().project.looseParts[0].material.texture).toBeUndefined()
   })
 
   it('shows the exact custom material on an imported part and lets the user select the first built-in material', async () => {

@@ -34,6 +34,14 @@ function isPositiveNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
 }
 
+function isMaterialTexture(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  if (!isNonBlank(value.id) || !isPositiveNumber(value.tileMm)) return false
+  if (value.kind === 'builtin') return value.dataUrl === undefined
+  return value.kind === 'custom' && typeof value.dataUrl === 'string'
+    && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value.dataUrl)
+}
+
 function hasPartFields(value: unknown): value is Omit<Part, 'position'> {
   if (!isRecord(value)) return false
   const part = value as unknown as Part
@@ -42,6 +50,7 @@ function hasPartFields(value: unknown): value is Omit<Part, 'position'> {
     && validateDimensions(part.dimensions).ok && isRecord(material)
     && typeof material.id === 'string' && typeof material.name === 'string'
     && typeof material.color === 'string' && isPositiveNumber(material.thickness)
+    && (material.texture === undefined || isMaterialTexture(material.texture))
 }
 
 function isLegacyPart(value: unknown): value is Part {

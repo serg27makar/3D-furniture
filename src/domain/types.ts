@@ -15,6 +15,14 @@ export interface Material {
   name: string
   color: string
   thickness: number
+  texture?: MaterialTexture
+}
+
+export type MaterialTexture = {
+  kind: 'builtin' | 'custom'
+  id: string
+  tileMm: number
+  dataUrl?: string
 }
 
 export interface Part {

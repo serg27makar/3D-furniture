@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { PerspectiveCamera, Vector3 } from 'three'
 import { readFile } from 'node:fs/promises'
+import { strFromU8, unzipSync } from 'fflate'
 import { getFinishedPartBounds } from '../src/domain/edgeBanding'
 import type { FurnitureProjectV2 } from '../src/domain/types'
 import { addUnit } from '../src/domain/units'
@@ -22,7 +23,7 @@ test('keeps an edge hinge and its numeric opening angle through undo and project
   await page.getByRole('button', { name: 'Скасувати', exact: true }).click()
   await expect(angle).toHaveValue('0')
   await page.reload()
-  await page.locator('input[type=file]').setInputFiles(saved.path)
+  await page.locator('input[type=file][accept*=".zip"]').setInputFiles(saved.path)
   const reopened = (await downloadProject(page)).project
   expect(reopened.looseParts[0].rotationEdge).toEqual(saved.project.looseParts[0].rotationEdge)
   expect(reopened.looseParts[0].edgeRotationAngle).toBe(85)
@@ -72,7 +73,7 @@ test('selects a door hinge by clicking its highlighted edge in the 3D scene', as
     edgeBanding: { sides: [], thickness: 1, includedInFinishedSize: false },
   }
   await page.goto('/')
-  await page.locator('input[type=file]').setInputFiles({
+  await page.locator('input[type=file][accept*=".zip"]').setInputFiles({
     name: 'hinge.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ version: 2, name: 'Шафа', units: [], looseParts: [panel] })),
   })
   await page.getByRole('button', { name: 'Дверцята', exact: true }).click()
@@ -101,7 +102,11 @@ async function downloadProject(page: Page) {
   const pending = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Зберегти', exact: true }).click()
   const path = await (await pending).path()
-  return { path, project: JSON.parse(await readFile(path, 'utf8')) as FurnitureProjectV2 }
+  const files = unzipSync(await readFile(path))
+  const project = JSON.parse(strFromU8(files['project.json']))
+  expect(project.archiveVersion).toBe(1)
+  delete project.archiveVersion
+  return { path, project: project as FurnitureProjectV2 }
 }
 
 test('adds cabinet drawers and horizontal doors and keeps them through resize and project save', async ({ page }) => {
@@ -138,7 +143,7 @@ test('adds cabinet drawers and horizontal doors and keeps them through resize an
   expect(cabinetUnit.parts.filter(({ role }) => role?.startsWith('facade-')).length).toBeGreaterThan(0)
 
   await page.reload()
-  await page.locator('input[type=file]').setInputFiles(saved.path)
+  await page.locator('input[type=file][accept*=".zip"]').setInputFiles(saved.path)
   const reopened = (await downloadProject(page)).project
   expect(reopened).toEqual(saved.project)
 })
@@ -278,7 +283,7 @@ test('reuses an edited template after reload and opens its independent project u
   expect(saved.project.units).toEqual([...edited.units, fourth])
 
   await page.reload()
-  await page.locator('input[type=file]').setInputFiles(saved.path)
+  await page.locator('input[type=file][accept*=".zip"]').setInputFiles(saved.path)
   await expect(catalog.getByText('Користувацьких шаблонів ще немає.')).toBeVisible()
   await expect(second).toBeVisible()
   expect((await downloadProject(page)).project).toEqual(saved.project)
@@ -505,7 +510,7 @@ test('selects a projected part or its owner by clicking the 3D scene', async ({ 
   }
 
   await page.goto('/')
-  await page.locator('input[type=file]').setInputFiles({
+  await page.locator('input[type=file][accept*=".zip"]').setInputFiles({
     name: 'selection.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(project)),
   })
   const tree = page.getByRole('region', { name: 'Об’єкти проєкту' })
@@ -570,7 +575,7 @@ async function resizeViewport(page: Page) {
 test('resizes both arms of a corner bench with the cage after editing a cushion thickness', async ({ page }) => {
   await page.goto('/')
   const fixture = addUnit({ version: 2, name: 'Перевірка кутової лавки', units: [], looseParts: [] }, 'corner-bench')
-  await page.locator('input[type=file]').setInputFiles({
+  await page.locator('input[type=file][accept*=".zip"]').setInputFiles({
     name: 'bench.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(fixture)),
   })
   const tree = page.getByRole('region', { name: 'Об’єкти проєкту' })
@@ -678,7 +683,7 @@ test('adds a corner bench from search and retains independent edited units throu
   expect(duplicate.position).not.toEqual(edited.position)
 
   await page.reload()
-  await page.locator('input[type=file]').setInputFiles(saved.path)
+  await page.locator('input[type=file][accept*=".zip"]').setInputFiles(saved.path)
   await unit.click()
   expect((await downloadProject(page)).project).toEqual(saved.project)
   await page.getByRole('button', { name: 'Зберегти як шаблон' }).click()
@@ -721,7 +726,7 @@ test('restores fabric and retains a selected corner bench part copy through resi
   const plywood = await downloadProject(page)
 
   await page.reload()
-  await page.locator('input[type=file]').setInputFiles(plywood.path)
+  await page.locator('input[type=file][accept*=".zip"]').setInputFiles(plywood.path)
   await cushion.click()
   await expect(material).toHaveValue('plywood-18')
   await expect(material.getByRole('option', { name: 'Світла тканина' })).toHaveCount(1)
@@ -751,7 +756,7 @@ test('restores fabric and retains a selected corner bench part copy through resi
   expect(duplicate).toMatchObject({ dimensions: original.dimensions, material: original.material, role: expect.stringMatching(/^custom-/) })
   expect(duplicate.id).not.toBe(original.id)
   await page.reload()
-  await page.locator('input[type=file]').setInputFiles(saved.path)
+  await page.locator('input[type=file][accept*=".zip"]').setInputFiles(saved.path)
   await copy.click()
   await expect(material).toHaveValue('fabric-light')
   await expect(thickness).toHaveValue('84')

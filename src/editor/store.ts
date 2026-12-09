@@ -4,7 +4,7 @@ import { isPartV2, migrateProject } from '../domain/migrateProject'
 import { changePartPivot, sameRotationEdge } from '../domain/rotation'
 import { createCabinetShelf, type CabinetParams } from '../domain/templates/cabinet'
 import { movePart, moveUnit, resizePartFace, resizeUnit, resizeUnitFace, type PartFace, type PartSelection } from '../domain/transforms'
-import type { CabinetFacadeKind, CabinetOpening, FurnitureProject, FurnitureProjectV2, FurnitureUnit, PartV2, Position, RotationEdge, Selection } from '../domain/types'
+import type { CabinetFacadeKind, CabinetOpening, FurnitureProject, FurnitureProjectV2, FurnitureUnit, MaterialTexture, PartV2, Position, RotationEdge, Selection } from '../domain/types'
 import { generateCabinetFacadeParts } from '../domain/templates/cabinetFacades'
 import { addUnit, duplicateUnit, projectEntityIds, removeUnit, reserveId } from '../domain/units'
 import { findSafeCorrection, type CorrectionResult } from '../geometry/autoCorrect'
@@ -71,6 +71,7 @@ interface EditorState extends DocumentSnapshot {
   setSelectedRotationEdge: (edge?: RotationEdge) => boolean
   deleteSelected: () => void
   setSelectedMaterial: (materialId: string) => void
+  setSelectedTexture: (texture?: MaterialTexture, expectedPartId?: string) => void
   replaceProject: (project: FurnitureProject | FurnitureProjectV2) => void
   setError: (error: string | null) => void
 }
@@ -521,7 +522,13 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const material = materials.find((candidate) => candidate.id === materialId)
       if (!material) return set({ error: 'Матеріал не знайдено' })
       const thickness = 'thickness' in material ? material.thickness : selected.dimensions[partDimensions[selected.thicknessAxis].key]
-      updateSelected({ material: { ...material, thickness } })
+      updateSelected({ material: { ...material, thickness, ...(selected.material.texture && { texture: selected.material.texture }) } })
+    },
+    setSelectedTexture: (texture, expectedPartId) => {
+      const { project, preview, selection, updateSelected } = get()
+      const selected = getSelectedPart(preview?.project ?? project, selection)
+      if (!selected || (expectedPartId && selected.id !== expectedPartId)) return
+      updateSelected({ material: { ...selected.material, ...(texture ? { texture: { ...texture } } : { texture: undefined }) } })
     },
     replaceProject: (project) => set((state) => {
       try {
