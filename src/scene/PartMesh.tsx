@@ -5,7 +5,7 @@ import type { PartV2, RotationEdge } from '../domain/types'
 import { getPartOrientation, getPartPivotWorld, getPivotOffset } from '../domain/rotation'
 import { millimetersToSceneUnits, sceneUnitsToMillimeters, toScenePosition } from './units'
 import { getPartAppearance, getPartRenderLayout } from './partAppearance'
-import { RotationEdgeHandles } from './RotationEdgeHandles'
+import { RotationEdgeHandles, RotationEdgePreview } from './RotationEdgeHandles'
 import { nearestRotationEdge } from './rotationEdgePicker'
 
 interface PartMeshProps {
@@ -13,9 +13,10 @@ interface PartMeshProps {
   selected: boolean
   onSelect?: (id: string, toggle: boolean) => void
   onSelectRotationEdge?: (edge: RotationEdge) => void
+  previewRotationEdge?: RotationEdge
 }
 
-export function PartMesh({ part, selected, onSelect, onSelectRotationEdge }: PartMeshProps) {
+export function PartMesh({ part, selected, onSelect, onSelectRotationEdge, previewRotationEdge }: PartMeshProps) {
   const appearance = getPartAppearance(part, selected)
   const { raw, finished, strips } = getPartRenderLayout(part)
   const hasBanding = strips.length > 0
@@ -54,7 +55,8 @@ export function PartMesh({ part, selected, onSelect, onSelectRotationEdge }: Par
           {outline}
         </mesh>
       )}
-      {onSelectRotationEdge && <RotationEdgeHandles part={part} onSelect={onSelectRotationEdge} />}
+      {onSelectRotationEdge && <RotationEdgeHandles part={part} onSelect={onSelectRotationEdge} previewEdge={previewRotationEdge} />}
+      {previewRotationEdge && !onSelectRotationEdge && <RotationEdgePreview part={part} edge={previewRotationEdge} />}
         </group>
       </group>
     </group>

@@ -9,8 +9,10 @@ test('keeps an edge hinge and its numeric opening angle through undo and project
   await page.goto('/')
   await page.getByRole('button', { name: 'Додати дошку' }).click()
   const axis = page.getByRole('combobox', { name: 'Вісь обертання' })
-  await expect(axis.locator('option')).toHaveCount(13)
-  await axis.selectOption('y:min:max')
+  await axis.click()
+  await expect(page.getByRole('listbox', { name: 'Вісь обертання' }).getByRole('option')).toHaveCount(13)
+  await page.getByRole('option', { name: 'вертикальний край: ліворуч, спереду' }).click()
+  await expect(axis).toContainText('вертикальний край: ліворуч, спереду')
   const angle = page.getByRole('textbox', { name: 'Кут навколо краю, °' })
   await angle.fill('85')
   await angle.press('Enter')
@@ -24,6 +26,42 @@ test('keeps an edge hinge and its numeric opening angle through undo and project
   const reopened = (await downloadProject(page)).project
   expect(reopened.looseParts[0].rotationEdge).toEqual(saved.project.looseParts[0].rotationEdge)
   expect(reopened.looseParts[0].edgeRotationAngle).toBe(85)
+})
+
+test('shows a temporary edge highlight while hovering the rotation list', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Додати дошку' }).click()
+  const canvas = page.locator('.scene canvas')
+  const before = await canvas.screenshot()
+  await page.getByRole('combobox', { name: 'Вісь обертання' }).click()
+  await page.getByRole('option', { name: 'вертикальний край: ліворуч, спереду' }).hover()
+  await expect.poll(() => page.evaluate(async (moduleUrl) => {
+    const { useEditorStore } = await import(moduleUrl) as typeof import('../src/editor/store')
+    return useEditorStore.getState().rotationEdgeHover?.edge
+  }, '/src/editor/store.ts')).toEqual({ axis: 'y', first: 'min', second: 'max' })
+  await expect.poll(async () => Buffer.compare(await canvas.screenshot(), before)).not.toBe(0)
+  await page.mouse.move(1000, 120)
+  await expect.poll(() => page.evaluate(async (moduleUrl) => {
+    const { useEditorStore } = await import(moduleUrl) as typeof import('../src/editor/store')
+    return useEditorStore.getState().rotationEdgeHover
+  }, '/src/editor/store.ts')).toBeUndefined()
+  expect((await downloadProject(page)).project.looseParts[0].rotationEdge).toBeUndefined()
+})
+
+test('previews an edge on a cabinet part selected from its template', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Створити тумбочку' }).click()
+  await page.getByRole('button', { name: 'Права боковина', exact: true }).click()
+  const canvas = page.locator('.scene canvas')
+  const before = await canvas.screenshot()
+  await page.getByRole('combobox', { name: 'Вісь обертання' }).click()
+  await page.getByRole('option', { name: 'вертикальний край: праворуч, спереду' }).hover()
+  await expect.poll(async () => Buffer.compare(await canvas.screenshot(), before)).not.toBe(0)
+  const popup = (await page.getByRole('listbox', { name: 'Вісь обертання' }).boundingBox())!
+  const saveButton = (await page.getByRole('button', { name: 'Зберегти', exact: true }).boundingBox())!
+  expect(popup.y).toBeGreaterThanOrEqual(saveButton.y + saveButton.height)
+  const saved = (await downloadProject(page)).project
+  expect(saved.units[0].parts.find((part) => part.name === 'Права боковина')?.rotationEdge).toBeUndefined()
 })
 
 test('selects a door hinge by clicking its highlighted edge in the 3D scene', async ({ page }) => {
@@ -45,7 +83,7 @@ test('selects a door hinge by clicking its highlighted edge in the 3D scene', as
   await movePointer(-0.19, 0.55, 0.009, 1)
   await page.mouse.down()
   await page.mouse.up()
-  await expect(page.getByRole('combobox', { name: 'Вісь обертання' })).toHaveValue('y:min:max')
+  await expect(page.getByRole('combobox', { name: 'Вісь обертання' })).toContainText('вертикальний край: ліворуч, спереду')
   const canvas = (await page.locator('.scene canvas').boundingBox())!
   await page.mouse.move(canvas.x + 270, canvas.y + 334)
   await page.mouse.down()

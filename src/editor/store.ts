@@ -24,6 +24,8 @@ type CollisionCorrectionResult = CorrectionResult
   | { kind: 'unavailable'; reason: 'stale-warning' | 'preview-active' }
 
 interface EditorState extends DocumentSnapshot {
+  rotationEdgeHover?: { partId: string; edge: RotationEdge }
+  setRotationEdgeHover: (hover?: { partId: string; edge: RotationEdge }) => void
   selectedParts: readonly PartSelection[]
   togglePart: (id: string, unitId?: string) => void
   transformGroup: (transform: (project: FurnitureProjectV2, parts: readonly PartSelection[]) => FurnitureProjectV2, token?: PreviewToken) => boolean
@@ -253,6 +255,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
 
   return {
     project: emptyProject(),
+    rotationEdgeHover: undefined,
+    setRotationEdgeHover: (rotationEdgeHover) => set({ rotationEdgeHover }),
     selection: null,
     selectedParts: [],
     togglePart: (partId, unitId) => set((state) => {

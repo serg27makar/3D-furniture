@@ -14,9 +14,10 @@ interface UnitGroupProps {
   onSelectPart: (partId: string, unitId: string, toggle: boolean) => void
   rotationPartId?: string
   onSelectRotationEdge?: (edge: RotationEdge) => void
+  previewRotationEdge?: RotationEdge
 }
 
-export function UnitGroup({ unit, selection, selectedParts, selectWholeUnit, onSelectUnit, onSelectPart, rotationPartId, onSelectRotationEdge }: UnitGroupProps) {
+export function UnitGroup({ unit, selection, selectedParts, selectWholeUnit, onSelectUnit, onSelectPart, rotationPartId, onSelectRotationEdge, previewRotationEdge }: UnitGroupProps) {
   const unitSelection = selection?.unitId === unit.id ? selection : null
   const bounds = unitSelection?.type === 'unit' ? getUnitBounds(unit.parts) : undefined
   const selectUnit = (event: ThreeEvent<MouseEvent>) => {
@@ -30,7 +31,8 @@ export function UnitGroup({ unit, selection, selectedParts, selectWholeUnit, onS
       {unit.parts.map((part) => (
         <PartMesh key={part.id} part={part} selected={selectedParts.some((selected) => selected.unitId === unit.id && selected.partId === part.id)}
           onSelect={selectWholeUnit ? undefined : selectPart}
-          onSelectRotationEdge={part.id === rotationPartId ? onSelectRotationEdge : undefined} />
+          onSelectRotationEdge={part.id === rotationPartId ? onSelectRotationEdge : undefined}
+          previewRotationEdge={selection?.type === 'part' && selection.partId === part.id ? previewRotationEdge : undefined} />
       ))}
       {bounds && (
         <mesh position={bounds.center} raycast={() => null}>

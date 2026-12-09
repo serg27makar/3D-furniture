@@ -2,7 +2,7 @@ import type { ThreeEvent } from '@react-three/fiber'
 import { describe, expect, it, vi } from 'vitest'
 import { at, board } from '../test/placementFixtures'
 import { PartMesh } from './PartMesh'
-import { RotationEdgeHandles } from './RotationEdgeHandles'
+import { RotationEdgeHandles, RotationEdgePreview } from './RotationEdgeHandles'
 import { nearestRotationEdge } from './rotationEdgePicker'
 
 describe('part mesh selection', () => {
@@ -55,5 +55,15 @@ describe('part mesh selection', () => {
     const part = board('door', at(0, 450, 0), 400, 600, 18)
     expect(nearestRotationEdge(part, at(-194, 80, 9))).toEqual({ axis: 'y', first: 'min', second: 'max' })
     expect(nearestRotationEdge(part, at(0, 0, 9))).toBeUndefined()
+  })
+
+  it('renders the hovered edge and pivot without changing part geometry', () => {
+    const part = board('door', at(0, 100, 0), 120, 180, 18)
+    const edge = { axis: 'y', first: 'min', second: 'max' } as const
+    const preview = RotationEdgePreview({ part, edge })
+    expect(preview.props.children[0].props.name).toBe('rotation-edge-preview')
+    expect(preview.props.children[0].props.position).toEqual([-0.06, 0, 0.009])
+    expect(preview.props.children[1].props.position).toEqual([-0.06, 0, 0.009])
+    expect(part.rotationEdge).toBeUndefined()
   })
 })

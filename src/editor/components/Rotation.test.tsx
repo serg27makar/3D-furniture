@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
 import { isPartV2 } from '../../domain/migrateProject'
 import { partAabb } from '../../geometry/aabb'
@@ -49,9 +49,10 @@ it('selects a persistent edge and edits its opening angle numerically', () => {
   state().replaceProject(project([part]))
   state().selectPart(part.id)
   render(<PropertiesPanel />)
-  const edge = screen.getByLabelText('Вісь обертання')
-  expect(edge.querySelectorAll('option')).toHaveLength(13)
-  fireEvent.change(edge, { target: { value: 'y:min:max' } })
+  const edge = screen.getByRole('combobox', { name: 'Вісь обертання' })
+  fireEvent.click(edge)
+  expect(within(screen.getByRole('listbox', { name: 'Вісь обертання' })).getAllByRole('option')).toHaveLength(13)
+  fireEvent.click(screen.getByRole('option', { name: 'вертикальний край: ліворуч, спереду' }))
   expect(state().project.looseParts[0].rotationEdge).toEqual({ axis: 'y', first: 'min', second: 'max' })
   const angle = screen.getByLabelText('Кут навколо краю, °')
   fireEvent.change(angle, { target: { value: '75' } })
@@ -61,6 +62,41 @@ it('selects a persistent edge and edits its opening angle numerically', () => {
   expect(saved.ok && saved.project.looseParts[0].edgeRotationAngle).toBe(75)
   act(() => state().undo())
   expect(angle).toHaveValue('0')
+})
+
+it('previews a hovered rotation edge without editing the project or history', () => {
+  const part = board('door', at(0, 100, 0), 120, 180, 18)
+  const state = useEditorStore.getState
+  state().replaceProject(project([part]))
+  state().selectPart(part.id)
+  const before = structuredClone(state().project)
+  const undoCount = state().history.undoStack.length
+  render(<PropertiesPanel />)
+  const combo = screen.getByRole('combobox', { name: 'Вісь обертання' })
+  fireEvent.click(combo)
+  const option = screen.getByRole('option', { name: 'вертикальний край: ліворуч, спереду' })
+  fireEvent.pointerEnter(option)
+  expect(state().rotationEdgeHover).toEqual({ partId: part.id, edge: { axis: 'y', first: 'min', second: 'max' } })
+  expect(state().project).toEqual(before)
+  expect(state().history.undoStack).toHaveLength(undoCount)
+  fireEvent.keyDown(combo, { key: 'Escape' })
+  expect(state().rotationEdgeHover).toBeUndefined()
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+})
+
+it('supports keyboard preview and selection in the rotation list', () => {
+  const part = board('door', at(0, 100, 0), 120, 180, 18)
+  const state = useEditorStore.getState
+  state().replaceProject(project([part]))
+  state().selectPart(part.id)
+  render(<PropertiesPanel />)
+  const combo = screen.getByRole('combobox', { name: 'Вісь обертання' })
+  fireEvent.keyDown(combo, { key: 'ArrowDown' })
+  expect(state().rotationEdgeHover?.edge).toEqual({ axis: 'x', first: 'min', second: 'min' })
+  fireEvent.keyDown(combo, { key: 'Enter' })
+  expect(state().project.looseParts[0].rotationEdge).toEqual({ axis: 'x', first: 'min', second: 'min' })
+  expect(state().rotationEdgeHover).toBeUndefined()
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 })
 
 it('rotates bounds about the part center and preserves rotation in templates', () => {
